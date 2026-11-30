@@ -50,6 +50,57 @@ function CodeArt() {
   );
 }
 
+function WifiArt() {
+  return (
+    <div className="wl-wifi " aria-hidden>
+      <svg viewBox="0 0 64 54" width="62" height="52">
+        <defs>
+          <linearGradient id="wl-wifi-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#0a6cff" />
+            <stop offset="55%" stopColor="#0a84ff" />
+            <stop offset="100%" stopColor="#5ac8fa" />
+          </linearGradient>
+        </defs>
+        {/* dot */}
+        <circle className="w-dot" cx="32" cy="44" r="4.5" fill="url(#wl-wifi-grad)" />
+        {/* first arc */}
+        <path
+          className="w-arc1"
+          d="M21 33.5a15.5 15.5 0 0 1 22 0"
+          fill="none"
+          stroke="url(#wl-wifi-grad)"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+        {/* second arc */}
+        <path
+          className="w-arc2"
+          d="M11 23a29.5 29.5 0 0 1 42 0"
+          fill="none"
+          stroke="url(#wl-wifi-grad)"
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+      </svg>
+    </div>
+  );
+}
+
+function ReadyArt({ name, mode }: { name: string; mode: Mode }) {
+  const clean = name.trim();
+  const initial = (clean[0] || "Я").toUpperCase();
+  return (
+    <div className="wl-ready" aria-hidden>
+      <span className="wl-ready-ring" key={mode} />
+      <div className="wl-ready-av">{initial}</div>
+      <div className="wl-ready-badge glass">
+        <i className={"vis-dot " + mode} />
+        <span>{clean || "Это устройство"}</span>
+      </div>
+    </div>
+  );
+}
+
 export default function Welcome({ onClose }: { onClose: () => void }) {
   const [page, setPage] = useState(0);
   const [dir, setDir] = useState<1 | -1>(1);
@@ -139,6 +190,7 @@ export default function Welcome({ onClose }: { onClose: () => void }) {
             <p>Передачи шифруются. Для нового устройства на обоих экранах показывается один код: сверьте его перед приёмом.</p>
           </>)}
           {page === 2 && (<>
+            <WifiArt />
             <h2>Разрешите доступ к сети</h2>
             <div className="wl-tip glass">
               <b>{tip[0]}</b>
@@ -148,6 +200,7 @@ export default function Welcome({ onClose }: { onClose: () => void }) {
             {net && <p className="wl-net">{net}</p>}
           </>)}
           {page === 3 && (<>
+            <ReadyArt name={name} mode={mode} />
             <h2>Последний штрих</h2>
             <label className="wl-field">
               <span>Имя этого устройства</span>

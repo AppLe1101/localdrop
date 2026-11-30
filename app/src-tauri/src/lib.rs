@@ -6,7 +6,7 @@ use ld_crypto::{fp_hex, fp_short, Identity, TrustStore};
 use ld_discovery::{Discovery, DiscoveryEvent, Peer};
 use ld_storage::{History, NewRecord, Record};
 use serde::Serialize;
-use settings::{Discoverable, Settings};
+use settings::{Discoverable, ManualPeer, Settings};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -180,6 +180,146 @@ fn list_peers(state: State<'_, AppState>) -> Vec<PeerDto> {
 #[tauri::command]
 fn respond_incoming(id: u64, decision: Decision, state: State<'_, AppState>) -> bool {
     state.core.respond(id, decision)
+}
+
+const DEFAULT_PORT: u16 = 53317;
+
+fn parse_addr(s: &str) -> Result<SocketAddr, String> {
+    let s = s.trim();
+    let with_port = if s.contains(':') { s.to_string() } else { format!("{s}:{DEFAULT_PORT}") };
+    let a: SocketAddr = with_port
+        .parse()
+        .map_err(|_| "Неверный адрес. Пример: 192.168.1.20 или 192.168.1.20:53317".to_string())?;
+    if !a.is_ipv4() || a.ip().is_unspecified() || a.ip().is_multicast() {
+        return Err("Нужен IPv4-адрес устройства в локальной сети".into());
+    }
+    Ok(a)
+}
+
+async fn probe_peer(state: &AppState, addr: SocketAddr, label: &str) -> Result<Peer, String> {
+    let r = state
+        .core
+        .probe(&state.client, addr)
+        .await
+        .map_err(|e| format!("Не удалось подключиться к {addr}: {e:#}"))?;
+    if r.fp_hex == state.fp_hex {
+        return Err("Это адрес вашего собственного устройства".into());
+    }
+    let name = if !label.is_empty() {
+        label.to_string()
+    } else {
+        r.known_name.unwrap_or_else(|| addr.ip().to_string())
+    };
+    Ok(Peer {
+        id: format!("manual:{addr}"),
+        name,
+        addrs: vec![addr],
+        fp: Some(r.fp_hex),
+        ver: PROTOCOL_VERSION,
+        seen: Instant::now(),
+    })
+}
+
+fn show_manual(app: &AppHandle, state: &AppState, p: Peer) {
+    let dup = state
+        .peers
+        .lock()
+        .unwrap()
+        .values()
+        .any(|x| !x.id.starts_with("manual:") && x.fp.is_some() && x.fp == p.fp);
+    if dup {
+        return;
+    }
+    let dto = PeerDto::from(&p);
+    state.peers.lock().unwrap().insert(p.id.clone(), p);
+    let _ = app.emit("peer-found", dto);
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManualView {
+    addr: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MyAddrs {
+    ips: Vec<String>,
+    port: u16,
+}
+
+#[tauri::command]
+async fn add_manual_peer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    addr: String,
+    name: Option<String>,
+) -> Result<PeerDto, String> {
+    let sa = parse_addr(&addr)?;
+    let label = name.unwrap_or_default().trim().to_string();
+    let p = probe_peer(&state, sa, &label).await?;
+    {
+        let mut s = state.settings.lock().unwrap();
+        s.manual_peers.retain(|m| m.addr != sa.to_string());
+        s.manual_peers.push(ManualPeer { addr: sa.to_string(), name: label });
+    }
+    state.persist()?;
+    let dto = PeerDto::from(&p);
+    show_manual(&app, &state, p);
+    Ok(dto)
+}
+
+#[tauri::command]
+fn list_manual_peers(state: State<'_, AppState>) -> Vec<ManualView> {
+    state
+        .settings
+        .lock()
+        .unwrap()
+        .manual_peers
+        .iter()
+        .map(|m| ManualView { addr: m.addr.clone(), name: m.name.clone() })
+        .collect()
+}
+
+#[tauri::command]
+fn remove_manual_peer(app: AppHandle, addr: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.settings.lock().unwrap().manual_peers.retain(|m| m.addr != addr);
+    state.persist()?;
+    let id = format!("manual:{addr}");
+    if state.peers.lock().unwrap().remove(&id).is_some() {
+        let _ = app.emit("peer-lost", id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn my_addresses(state: State<'_, AppState>) -> MyAddrs {
+    MyAddrs { ips: ld_web::lan_ips(), port: state.port }
+}
+
+fn spawn_manual_refresh(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        loop {
+            if let Some(state) = app.try_state::<AppState>() {
+                let list = state.settings.lock().unwrap().manual_peers.clone();
+                for m in list {
+                    let Ok(sa) = m.addr.parse::<SocketAddr>() else { continue };
+                    match probe_peer(&state, sa, &m.name).await {
+                        Ok(p) => show_manual(&app, &state, p),
+                        Err(_) => {
+                            let id = format!("manual:{sa}");
+                            if state.peers.lock().unwrap().remove(&id).is_some() {
+                                let _ = app.emit("peer-lost", id);
+                            }
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
 }
 
 async fn run_send(
@@ -996,6 +1136,19 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
                             continue; // this device
                         }
                         let dto = PeerDto::from(&p);
+                        if let Some(fp) = &p.fp {
+                            let dups: Vec<String> = peers
+                                .lock()
+                                .unwrap()
+                                .values()
+                                .filter(|x| x.id.starts_with("manual:") && x.fp.as_ref() == Some(fp))
+                                .map(|x| x.id.clone())
+                                .collect();
+                            for id in dups {
+                                peers.lock().unwrap().remove(&id);
+                                let _ = app.emit("peer-lost", id);
+                            }
+                        }
                         peers.lock().unwrap().insert(p.id.clone(), p);
                         let _ = app.emit("peer-found", dto);
                     }
@@ -1022,7 +1175,14 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
                     }
                     DiscoveryEvent::Reset => {
                         mark_announce();
-                        let ids: Vec<String> = peers.lock().unwrap().drain().map(|(k, _)| k).collect();
+                        let ids: Vec<String> = {
+                            let mut g = peers.lock().unwrap();
+                            let gone: Vec<String> = g.keys().filter(|k| !k.starts_with("manual:")).cloned().collect();
+                            for k in &gone {
+                                g.remove(k);
+                            }
+                            gone
+                        };
                         for id in ids {
                             let _ = app.emit("peer-lost", id);
                         }
@@ -1077,6 +1237,7 @@ pub fn run() {
                 st.announce();
             }
             spawn_watchdog(app.handle().clone());
+            spawn_manual_refresh(app.handle().clone());
             queue_paths(app.handle(), paths_from_args(&std::env::args().collect::<Vec<_>>()));
             match build_tray(app.handle()) {
                 Ok(()) => TRAY_OK.store(true, Ordering::Relaxed),
@@ -1151,7 +1312,11 @@ pub fn run() {
             restart_discovery,
             open_network_settings,
             set_discoverable,
-            cancel_transfer
+            cancel_transfer,
+            add_manual_peer,
+            list_manual_peers,
+            remove_manual_peer,
+            my_addresses
         ])
         .build(tauri::generate_context!())
         .expect("LocalDrop startup error")

@@ -168,6 +168,14 @@ export default function SettingsView({ info, notify, onChanged }: Props) {
   const upd = useUpdater();
   const [auto, setAuto] = useState(getAutoCheck());
 
+  const [addrs, setAddrs] = useState<{ ips: string[]; port: number } | null>(null);
+  useEffect(() => {
+    const load = () => invoke<{ ips: string[]; port: number }>("my_addresses").then(setAddrs).catch(() => {});
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+
   if (!data) return <section className="page" />;
 
   return (
@@ -191,6 +199,23 @@ export default function SettingsView({ info, notify, onChanged }: Props) {
             Сохранить
           </button>
         </div>
+        {!addrs || addrs.ips.length === 0 ? (
+          <div className="srow"><div className="grow"><div className="label">Нет подключения к сети</div></div></div>
+        ) : (
+          addrs.ips.map((ip, i) => (
+            <div className="srow" key={ip}>
+              <div className="grow">
+                <div className="label">{i === 0 ? "Основной адрес" : "Дополнительный адрес"}</div>
+                {i === 0 && <div className="value">Введите его на другом устройстве: Устройства → Добавить по IP</div>}
+              </div>
+              <code className="value">{ip}:{addrs.port}</code>
+              <button className="pill" onClick={() =>
+                navigator.clipboard.writeText(`${ip}:${addrs.port}`).then(() => notify({ kind: "success", title: "Адрес скопирован" }, 1500))}>
+                Копировать
+              </button>
+            </div>
+          ))
+        )}
       </div>
 
       <div className="day">Кто может отправлять вам файлы</div>

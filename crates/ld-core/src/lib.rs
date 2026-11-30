@@ -24,6 +24,7 @@ const CHUNK: usize = 1024 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 pub const DECISION_TIMEOUT: Duration = Duration::from_secs(60);
 const CANCEL_CODE: u32 = 2;
+const PROBE_CODE: u32 = 3;
 
 // Pub types
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -48,6 +49,11 @@ pub enum Visibility {
     TrustedOnly,
     #[default]
     Everyone,
+}
+
+pub struct ProbeResult {
+    pub fp_hex: String,
+    pub known_name: Option<String>,
 }
 
 pub enum Payload {
@@ -122,6 +128,19 @@ impl Core {
             download_dir: Mutex::new(PathBuf::from("downloads")),
             ctls: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub async fn probe(&self, endpoint: &quinn::Endpoint, addr: SocketAddr) -> Result<ProbeResult> {
+        let connecting = endpoint.connect(addr, "localdrop")?;
+        let conn = match tokio::time::timeout(Duration::from_secs(4), connecting).await {
+            Ok(Ok(c)) => c,
+            Ok(Err(e)) => bail!("{addr}: {e}"),
+            Err(_) => bail!("{addr}: таймаут подключения"),
+        };
+        let fp = ld_transport::peer_fingerprint(&conn).context("устройство не предъявило сертификат")?;
+        conn.close(PROBE_CODE.into(), b"probe");
+        let known_name = self.store.lock().unwrap().get(&fp).map(|d| d.name.clone());
+        Ok(ProbeResult { fp_hex: ld_crypto::fp_hex(&fp), known_name })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -405,7 +424,9 @@ impl Core {
         let conn = incoming.await?;
         let peer_fp = ld_transport::peer_fingerprint(&conn)
             .context("отправитель не предъявил сертификат")?;
-        let (mut send, mut recv) = conn.accept_bi().await?;
+        let Ok((mut send, mut recv)) = conn.accept_bi().await else {
+            return Ok(());
+        };
 
         let (sender, kind, items, preview) = match read_msg(&mut recv).await? {
             Message::Offer { version, sender, kind, items, preview } => {

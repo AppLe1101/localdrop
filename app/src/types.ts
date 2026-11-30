@@ -91,3 +91,6 @@ export type WebEvent =
   | { type: "uploaded"; session: string; name: string; size: number; path: string; ip: string }
   | { type: "closed"; session: string; title: string; reason: "expired" | "limit" | "manual" | "attempts" }
   | { type: "pinLocked"; session: string; title: string; ip: string; failures: number };
+
+export interface ManualView { addr: string; name: string }
+export interface MyAddrs { ips: string[]; port: number }

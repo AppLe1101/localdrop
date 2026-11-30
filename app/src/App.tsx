@@ -680,7 +680,7 @@ export default function App() {
                   </button>
                 )}
                 {peers.length === 0 && (
-                  <p className="empty">Ищем устройства рядом…<small>Запустите LocalDrop на другом устройстве в этой же сети</small></p>
+                  <p className="empty">Ищем устройства рядом…<small>Запустите LocalDrop на другом устройстве в этой же сети</small><small>Не находит устройства? <button className="link" onClick={() => setView("devices")}>Добавить по IP</button></small></p>
                 )}
                 {peers.length > 0 && visiblePeers.length === 0 && <p className="empty">Ничего не найдено</p>}
               </div>

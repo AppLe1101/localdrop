@@ -11,6 +11,12 @@ pub enum Discoverable {
     Nobody,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ManualPeer {
+    pub addr: String,
+    pub name: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -20,6 +26,7 @@ pub struct Settings {
     pub quit_on_close: bool,
     pub dropzone_hotkey: Option<String>,
     pub discoverable: Discoverable,
+    pub manual_peers: Vec<ManualPeer>,
 }
 
 impl Settings {

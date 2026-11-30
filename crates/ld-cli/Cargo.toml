@@ -3,11 +3,20 @@ name = "ld-cli"
 version = "0.1.0"
 edition = "2024"
 
+[[bin]]
+name = "localdrop-cli"
+path = "src/main.rs"
+
 [dependencies]
 ld-core = { path = "../ld-core" }
 ld-discovery = { path = "../ld-discovery" }
 ld-transport = { path = "../ld-transport" }
 ld-crypto = { path = "../ld-crypto" }
+ld-web = { path = "../ld-web" }
+quinn = { workspace = true }
+ratatui = "0.29"
+crossterm = { version = "0.28", features = ["event-stream"] }
+futures-util = "0.3"
 dirs = { workspace = true }
 tokio = { workspace = true }
 clap = { workspace = true }

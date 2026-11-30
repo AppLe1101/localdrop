@@ -2931,6 +2931,138 @@ h1 {
   gap: 8px;
 }
 
+/* s3: Wi-Fi animation */
+.wl-wifi {
+  border-radius: 28px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  animation: wlwifi-box 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+.wl-wifi svg {
+  overflow: visible;
+  filter: drop-shadow(0 4px 10px rgba(10, 132, 255, 0.28));
+}
+
+.wl-wifi .w-dot,
+.wl-wifi .w-arc1,
+.wl-wifi .w-arc2 {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* 1-я фаза: появление снизу вверх, 2-я фаза: бесконечное переливание по очереди */
+.wl-wifi .w-dot {
+  animation:
+    wlwifi-in 0.42s cubic-bezier(0.2, 1.4, 0.4, 1) 0.12s both,
+    wlwifi-wave 2.1s ease-in-out 0.85s infinite;
+}
+
+.wl-wifi .w-arc1 {
+  animation:
+    wlwifi-in 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) 0.26s both,
+    wlwifi-wave 2.1s ease-in-out 1.12s infinite;
+}
+
+.wl-wifi .w-arc2 {
+  animation:
+    wlwifi-in 0.48s cubic-bezier(0.2, 1.4, 0.4, 1) 0.40s both,
+    wlwifi-wave 2.1s ease-in-out 1.39s infinite;
+}
+
+@keyframes wlwifi-box {
+  from { opacity: 0; transform: scale(0.84) translateY(8px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes wlwifi-in {
+  from { opacity: 0; transform: translateY(7px) scale(0.65); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes wlwifi-wave {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.05);
+    filter: drop-shadow(0 0 6px rgba(10, 132, 255, 0.55));
+  }
+  70% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+}
+
+/* s4: Live device preview */
+.wl-ready {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 2px;
+  animation: wlwifi-box 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+.wl-ready-av {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(150deg, #4aa3ff, #0a6cff);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
+    0 0 0 7px rgba(10, 132, 255, 0.12),
+    0 10px 24px rgba(10, 132, 255, 0.35);
+  transition: transform 0.25s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.wl-ready-ring {
+  position: absolute;
+  top: 0;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+  animation: wlready-ping 0.75s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+@keyframes wlready-ping {
+  from { transform: scale(1); opacity: 0.65; }
+  to   { transform: scale(1.65); opacity: 0; }
+}
+
+.wl-ready-badge {
+  margin-top: -10px;
+  padding: 4px 12px 4px 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 240px;
+}
+
+.wl-ready-badge span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wl-ready-badge .vis-dot {
+  transition: background 0.25s, box-shadow 0.25s;
+  box-shadow: 0 0 8px currentColor;
+}
+
 /**/
 
 :root[data-fx="flat"] { --glass: rgba(255,255,255,.94); --glass-strong: #ffffff; }

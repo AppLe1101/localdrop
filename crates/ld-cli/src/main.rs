@@ -11,14 +11,15 @@ use std::{
     time::Duration,
 };
 use tokio::sync::broadcast::error::RecvError;
+mod tui;
 
 #[derive(Parser)]
-#[command(name = "ld-cli", about = "LocalDrop: console MVP")]
+#[command(name = "localdrop-cli", version, about = "LocalDrop: console client")]
 struct Cli {
     #[arg(long, global = true)]
     profile: Option<String>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -43,6 +44,14 @@ enum Cmd {
     },
     Devices,
     Forget { prefix: String },
+    Tui {
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long, default_value = "downloads")]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 53317)]
+        port: u16,
+    },
 }
 
 fn data_dir(profile: &str) -> Result<PathBuf> {
@@ -145,13 +154,15 @@ fn spawn_console(core: Arc<Core>) {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let profile = cli.profile.clone().unwrap_or_else(|| match &cli.cmd {
+    let cmd = cli.cmd.unwrap_or(Cmd::Tui { name: None, dir: PathBuf::from("downloads"), port: 53317 });
+    let profile = cli.profile.clone().unwrap_or_else(|| match &cmd {
         Cmd::Listen { name, .. } => name.clone(),
+        Cmd::Tui { .. } => "tui".to_string(),
         _ => "default".to_string(),
     });
     let dd = data_dir(&profile)?;
 
-    match cli.cmd {
+    match cmd {
         Cmd::Listen { name, dir, port } => {
             let (id, core) = make_core(&dd)?;
             let endpoint = ld_transport::server_endpoint(SocketAddr::from(([0, 0, 0, 0], port)), &id)?;
@@ -191,10 +202,13 @@ async fn main() -> Result<()> {
             let (id, core) = make_core(&dd)?;
             let (addrs, target_name) = match target.parse::<SocketAddr>() {
                 Ok(a) => (vec![a], None),
-                Err(_) => {
-                    let p = find_peer(&target, 10).await?;
-                    (p.addrs, Some(p.name))
-                }
+                Err(_) => match target.parse::<std::net::Ipv4Addr>() {
+                    Ok(ip) => (vec![SocketAddr::from((ip, 53317))], None),
+                    Err(_) => {
+                        let p = find_peer(&target, 10).await?;
+                        (p.addrs, Some(p.name))
+                    }
+                },
             };
             let endpoint = ld_transport::client_endpoint(&id)?;
             spawn_console(core.clone());
@@ -243,6 +257,15 @@ async fn main() -> Result<()> {
             let mut store = TrustStore::load(dd.join("trusted.json"))?;
             let n = store.remove_by_prefix(&prefix)?;
             println!("Device deleted: {n}");
+        }
+
+        Cmd::Tui { name, dir, port } => {
+            let name = name.unwrap_or_else(|| {
+                std::env::var("COMPUTERNAME")
+                    .or_else(|_| std::env::var("HOSTNAME"))
+                    .unwrap_or_else(|_| "LocalDrop CLI".into())
+            });
+            tui::run(name, dir, port, dd).await?;
         }
     }
     Ok(())

@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { hue, initial } from "../format";
 import type { Toast } from "../useLocalDrop";
-import type { DeviceInfo, Peer } from "../types";
+import type { DeviceInfo, Peer, ManualView } from "../types";
 
 interface Props {
   peers: Peer[];
@@ -15,6 +15,14 @@ export default function DevicesView({ peers, notify }: Props) {
   const [devices, setDevices] = useState<DeviceInfo[] | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [ip, setIp] = useState("");
+  const [label, setLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [manual, setManual] = useState<ManualView[]>([]);
+  const loadManual = useCallback(() => {
+    invoke<ManualView[]>("list_manual_peers").then(setManual).catch(() => {});
+  }, []);
+  useEffect(() => { loadManual(); }, [loadManual, peers]);
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +65,25 @@ export default function DevicesView({ peers, notify }: Props) {
     (a, b) => Number(b.trusted) - Number(a.trusted) || a.name.localeCompare(b.name),
   );
 
+  const addIp = async () => {
+    if (!ip.trim() || busy) return;
+    setBusy(true);
+    try {
+      await invoke("add_manual_peer", { addr: ip, name: label.trim() || null });
+      setIp(""); setLabel("");
+      notify({ kind: "success", title: "Устройство добавлено", text: "Оно появилось на радаре" }, 3000);
+      loadManual(); load();
+    } catch (e) {
+      notify({ kind: "error", title: "Не удалось добавить", text: String(e) }, 7000);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const removeIp = async (addr: string) => {
+    await invoke("remove_manual_peer", { addr }).catch(() => {});
+    loadManual();
+  };
+
   return (
     <section className="page">
       <h2>Устройства</h2>
@@ -64,6 +91,32 @@ export default function DevicesView({ peers, notify }: Props) {
         Доверенные устройства могут отправлять вам файлы без подтверждения. Устройство попадает в список
         после первой успешной передачи.
       </p>
+      <div className="day">Добавить по IP-адресу</div>
+      <div className="group glass">
+        <div className="srow">
+          <input className="input grow" placeholder="192.168.1.20 или 192.168.1.20:53317" value={ip}
+            onChange={(e) => setIp(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addIp()} />
+          <input className="input" placeholder="Имя (необязательно)" value={label} maxLength={40}
+            onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addIp()} />
+          <button className="pill primary" disabled={busy || !ip.trim()} onClick={addIp}>
+            {busy ? "Проверяем…" : "Добавить"}
+          </button>
+        </div>
+        {manual.map((m) => {
+          const on = peers.some((p) => p.id === `manual:${m.addr}`);
+          return (
+            <div className="srow" key={m.addr}>
+              <i className={"st" + (on ? " on" : "")} />
+              <div className="grow">
+                <div className="label">{m.name || m.addr}</div>
+                <div className="value">{m.addr} · {on ? "в сети" : "не отвечает или найдено автоматически"}</div>
+              </div>
+              <button className="icon-btn danger" title="Удалить" onClick={() => removeIp(m.addr)}>✕</button>
+            </div>
+          );
+        })}
+      </div>
+      <p className="sub">Адрес этого устройства для ввода на другом показан в Настройках. Чтобы устройство увидело вас на радаре, добавьте ваш адрес и на нём.</p>
 
       {devices && sorted.length === 0 ? (
         <p className="empty-page">Пока нет известных устройств.<br />Они появятся здесь после первой передачи.</p>
