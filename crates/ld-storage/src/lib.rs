@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::{
@@ -41,26 +41,51 @@ pub struct History {
     conn: Mutex<Connection>,
 }
 
+fn migrate(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(history)")?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<std::result::Result<_, _>>()?;
+    drop(stmt);
+    for (name, ty) in [("text", "TEXT"), ("batch", "TEXT")] {
+        if !cols.iter().any(|c| c == name) {
+            conn.execute(&format!("ALTER TABLE history ADD COLUMN {name} {ty}"), [])?;
+        }
+    }
+    Ok(())
+}
+
 impl History {
     pub fn open(path: &Path) -> Result<Self> {
+        match Self::try_open(path) {
+            Ok(h) => Ok(h),
+            Err(_) => {
+                for ext in ["db.bak", "db-wal", "db-shm"] {
+                    let _ = std::fs::remove_file(path.with_extension(ext));
+                }
+                let _ = std::fs::rename(path, path.with_extension("db.bak"));
+                Self::try_open(path)
+            }
+        }
+    }
+
+    fn try_open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS history (
-                 id        INTEGER PRIMARY KEY AUTOINCREMENT,
-                 ts        INTEGER NOT NULL,
-                 direction TEXT NOT NULL,
-                 name      TEXT NOT NULL,
-                 size      INTEGER NOT NULL,
-                 peer      TEXT NOT NULL,
-                 status    TEXT NOT NULL,
-                 path      TEXT,
-                 error     TEXT,
-                 text      TEXT,
-                 batch     TEXT
-             );",
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                direction TEXT NOT NULL,
+                name TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                peer TEXT NOT NULL,
+                status TEXT NOT NULL,
+                path TEXT,
+                error TEXT
+            );",
         )?;
-        //let _ = conn.execute("ALTER TABLE history ADD COLUMN batch TEXT", []);
+        migrate(&conn)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 

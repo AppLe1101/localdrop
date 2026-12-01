@@ -194,7 +194,8 @@ final class LocalDropModel: ObservableObject, EventListener {
     }
     
     func refreshDiscovery() {
-        guard core != nil else { return }
+        guard let c = core else { return }
+        port = Int(c.refreshNetwork())
         probe.start()
         for p in peers { core?.peerLost(id: p.id) }
         peers = []

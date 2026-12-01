@@ -706,6 +706,8 @@ public protocol LocalDropProtocol : AnyObject {
     
     func port()  -> UInt16
     
+    func refreshNetwork()  -> UInt16
+    
     func renameDevice(fingerprint: String, name: String) throws  -> Bool
     
     func respond(id: UInt64, decision: FfiDecision)  -> Bool
@@ -847,6 +849,13 @@ open func peerLost(id: String) {try! rustCall() {
 open func port() -> UInt16 {
     return try!  FfiConverterUInt16.lift(try! rustCall() {
     uniffi_ld_ffi_fn_method_localdrop_port(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+open func refreshNetwork() -> UInt16 {
+    return try!  FfiConverterUInt16.lift(try! rustCall() {
+    uniffi_ld_ffi_fn_method_localdrop_refresh_network(self.uniffiClonePointer(),$0
     )
 })
 }
@@ -1766,6 +1775,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ld_ffi_checksum_method_localdrop_port() != 59084) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ld_ffi_checksum_method_localdrop_refresh_network() != 53738) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ld_ffi_checksum_method_localdrop_rename_device() != 11319) {

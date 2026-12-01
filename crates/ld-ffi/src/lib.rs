@@ -272,8 +272,18 @@ impl LocalDrop {
     }
 
     pub fn port(&self) -> u16 {
-        self.port
+        self.server.local_addr().map(|a| a.port()).unwrap_or(0)
     }
+
+    pub fn refresh_network(&self) -> u16 {
+        let _g = self.rt.enter();
+        let _ = ld_transport::rebind(&self.client, 0);
+        let want = self.server.local_addr().map(|a| a.port()).unwrap_or(53317);
+        ld_transport::rebind(&self.server, want)
+            .or_else(|_| ld_transport::rebind(&self.server, 0))
+            .unwrap_or(want)
+    }
+
     pub fn fingerprint_hex(&self) -> String {
         self.fp_hex.clone()
     }

@@ -6,6 +6,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { human } from "../format";
 import type { Toast } from "../useLocalDrop";
 import type { HistoryRecord } from "../types";
+import { FileIcon, PreviewModal, Thumb } from "../components/FileThumb";
 
 type Notify = (t: Omit<Toast, "id">, ttl?: number) => void;
 type Filter = "all" | "send" | "receive";
@@ -147,8 +148,8 @@ function Calendar({ range, marks, onChange, onClose }: {
 }
 
 // rows
-function Row({ r, byPeer, nested, notify, onRemove }: {
-    r: HistoryRecord; byPeer?: boolean; nested?: boolean; notify: Notify; onRemove: (id: number) => void;
+function Row({ r, byPeer, nested, notify, onRemove, onPreview }: {
+    r: HistoryRecord; byPeer?: boolean; nested?: boolean; notify: Notify; onRemove: (id: number) => void; onPreview?: (r: HistoryRecord) => void;
 }) {
     const reveal = (path: string) =>
         revealItemInDir(path).catch(() =>
@@ -157,7 +158,15 @@ function Row({ r, byPeer, nested, notify, onRemove }: {
     const label = r.text ? "Текст: " + r.text.replace(/\s+/g, " ").slice(0, 60) : r.name;
     return (
         <li className={"dev-row" + (nested ? " nested" : "")}>
-            <span className="t-icon">{r.direction === "send" ? <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg> : <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>}</span>
+            {r.text ? (
+                <span className="t-icon"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></svg></span>
+            ) : r.direction === "receive" && r.status === "done" && r.path ? (
+                <button className="thumb-btn" title="Предпросмотр" onClick={() => onPreview?.(r)}>
+                    <Thumb path={r.path} name={r.name} size={40} />
+                </button>
+            ) : (
+                <FileIcon name={r.name} size={40} />
+            )}
             <div className="dev-main">
                 <span className="dev-name">{byPeer ? r.peer : label}</span>
                 <small className="hint">
@@ -167,6 +176,9 @@ function Row({ r, byPeer, nested, notify, onRemove }: {
                 {r.status === "failed" && r.error && <small className="err">{r.error}</small>}
             </div>
             <span className={"h-status " + r.status}>{STATUS[r.status]}</span>
+            {r.direction === "receive" && r.status === "done" && r.path && (
+                <button className="link" onClick={() => invoke("open_path", { path: r.path }).catch(() => {})}>Открыть</button>
+            )}
             {r.direction === "receive" && r.status === "done" && r.path && (
                 <button className="link" onClick={() => reveal(r.path!)}>Показать</button>
             )}
@@ -181,8 +193,8 @@ function Row({ r, byPeer, nested, notify, onRemove }: {
     );
 }
 
-function GroupRow({ g, open, onToggle, onDelete, notify, onRemove }: {
-    g: Group; open: boolean; onToggle: () => void; onDelete: () => void; notify: Notify; onRemove: (id: number) => void;
+function GroupRow({ g, open, onToggle, onDelete, notify, onRemove, onPreview }: {
+    g: Group; open: boolean; onToggle: () => void; onDelete: () => void; notify: Notify; onRemove: (id: number) => void; onPreview: (r: HistoryRecord) => void;
 }) {
     const it = g.items;
     const n = (s: string) => it.filter((i) => i.status === s).length;
@@ -218,7 +230,7 @@ function GroupRow({ g, open, onToggle, onDelete, notify, onRemove }: {
             </div>
             {open && (
                 <ul className="list gchildren">
-                    {it.map((r) => <Row key={r.id} r={r} byPeer={batch} nested notify={notify} onRemove={onRemove} />)}
+                    {it.map((r) => <Row key={r.id} r={r} byPeer={batch} nested notify={notify} onRemove={onRemove} onPreview={onPreview} />)}
                 </ul>
             )}
         </li>
@@ -233,6 +245,7 @@ export default function HistoryView({ notify }: { notify: Notify }) {
     const [calOpen, setCalOpen] = useState(false);
     const [open, setOpen] = useState<Set<string>>(new Set());
     const calRef = useRef<HTMLDivElement>(null);
+    const [pv, setPv] = useState<HistoryRecord | null>(null);
 
     const load = useCallback(async () => {
         try {
@@ -339,10 +352,10 @@ export default function HistoryView({ notify }: { notify: Notify }) {
                     <ul className="list">
                         {groups.map((g) =>
                         g.items.length === 1 ? (
-                            <Row key={g.key} r={g.items[0]} notify={notify} onRemove={remove} />
+                            <Row key={g.key} r={g.items[0]} notify={notify} onRemove={remove} onPreview={setPv} />
                         ) : (
                             <GroupRow key={g.key} g={g} open={open.has(g.key)} onToggle={() => toggle(g.key)}
-                            onDelete={() => removeGroup(g)} notify={notify} onRemove={remove} />
+                            onDelete={() => removeGroup(g)} notify={notify} onRemove={remove} onPreview={setPv} />
                         ),
                         )}
                     </ul>
@@ -350,6 +363,7 @@ export default function HistoryView({ notify }: { notify: Notify }) {
                 </div>
                 ))
             )}
+            {pv?.path && <PreviewModal path={pv.path} name={pv.name} onClose={() => setPv(null)} />}
         </section>
     );
 }

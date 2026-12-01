@@ -9,6 +9,7 @@ import { baseName, hue, human, initial } from "./format";
 import DevicesView from "./views/Devices";
 import HistoryView from "./views/History";
 import SettingsView from "./views/Settings";
+import { IncomingPreview } from "./components/FileThumb";
 import WebView from "./views/Web";
 import Welcome, { markWelcome, welcomeSeen } from "./views/Welcome";
 import TitleBar, {IS_MAC} from "./components/TitleBar";
@@ -898,11 +899,8 @@ export default function App() {
               «{cur.knownName ?? cur.sender}» хочет отправить вам{" "}
               {cur.kind === "text" ? "текст" : cur.count > 1 ? "файлы" : "файл"}
             </h2>
-            {cur.kind === "text" ? (
-              <p className="preview">{cur.preview ?? ""}</p>
-            ) : (
-              <p className="file">{cur.name}</p>
-            )}
+            <IncomingPreview kind={cur.kind} name={cur.name} preview={cur.preview} />
+            {cur.kind === "files" && <p className="file">{cur.name}</p>}
             <p className="hint">{human(cur.size)}</p>
             {!cur.knownName && <p className="warn">Новое устройство</p>}
             <div className="code"><CodeDigits code={cur.code} /></div>

@@ -9,3 +9,4 @@ rustls = { workspace = true }
 rcgen = { workspace = true }
 anyhow = { workspace = true }
 ld-crypto = { path = "../ld-crypto" }
+socket2 = { version = "0.5", features = ["all"] }

@@ -3063,6 +3063,15 @@ h1 {
   box-shadow: 0 0 8px currentColor;
 }
 
+.fileicon { display: inline-grid; place-items: center; border-radius: 10px; flex: none; }
+.thumb { object-fit: cover; border-radius: 10px; flex: none; display: block; }
+.thumb-btn { border: 0; padding: 0; background: none; border-radius: 10px; display: block; flex: none; }
+.thumb-btn:hover .thumb, .thumb-btn:hover .fileicon { filter: brightness(1.1); }
+.inc-thumb { max-width: 100%; max-height: 150px; border-radius: 14px; box-shadow: var(--shadow); }
+.pv-card { width: min(92vw, 560px); }
+.pv-img { max-width: 100%; max-height: 56vh; border-radius: 12px; }
+.pv-text { width: 100%; max-height: 40vh; overflow: auto; margin: 0; padding: 12px; border-radius: 12px; background: var(--line); font-family: var(--mono, ui-monospace, monospace); font-size: 12px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
 /**/
 
 :root[data-fx="flat"] { --glass: rgba(255,255,255,.94); --glass-strong: #ffffff; }

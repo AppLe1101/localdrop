@@ -12,3 +12,5 @@ tokio = { workspace = true }
 blake3 = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+base64 = "0.22"

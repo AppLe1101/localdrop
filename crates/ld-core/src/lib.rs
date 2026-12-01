@@ -1,4 +1,4 @@
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use ld_crypto::{fp_short, short_code, Fingerprint, TrustStore};
 use ld_protocol::{read_msg, write_msg, Item, Message, MAX_ITEMS, MAX_TEXT};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,9 @@ use tokio::{
 };
 
 pub use ld_protocol::{Kind, PROTOCOL_VERSION};
+
+mod preview;
+pub use preview::{ext_of, is_image_ext, is_text_ext, make_preview, sanitize_preview, text_head, thumb_data_url, MAX_IMG_SRC};
 
 const CHUNK: usize = 1024 * 1024;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
@@ -128,6 +131,10 @@ impl Core {
             download_dir: Mutex::new(PathBuf::from("downloads")),
             ctls: Mutex::new(HashMap::new()),
         })
+    }
+
+    pub async fn self_check(&self, client: &quinn::Endpoint, port: u16) -> bool {
+        self.probe(client, SocketAddr::from(([127, 0, 0, 1], port))).await.is_ok()
     }
 
     pub async fn probe(&self, endpoint: &quinn::Endpoint, addr: SocketAddr) -> Result<ProbeResult> {
@@ -257,7 +264,7 @@ impl Core {
         };
         self.ctls.lock().unwrap().remove(&id);
         match &r {
-            Err(e) => self.emit(Event::Failed { id, error: format!("{e:#}") }),
+            Err(e) => self.emit(Event::Failed { id, error: friendly(e) }),
             Ok(SendOutcome::Cancelled) => self.emit(Event::Cancelled { id }),
             _ => {}
         }
@@ -278,7 +285,12 @@ impl Core {
         let (kind, sources, text_bytes, preview) = match payload {
             Payload::Paths(paths) => {
                 let sources = tokio::task::spawn_blocking(move || collect(&paths)).await??;
-                (Kind::Files, sources, None, None)
+                let files: Vec<PathBuf> = sources.iter().take(5).map(|s| s.file.clone()).collect();
+                let preview = tokio::task::spawn_blocking(move || files.iter().find_map(|f| make_preview(f)))
+                    .await
+                    .ok()
+                    .flatten();
+                (Kind::Files, sources, None, preview)
             }
             Payload::Text(t) => {
                 if t.len() as u64 > MAX_TEXT {
@@ -294,7 +306,15 @@ impl Core {
         let total: u64 = items.iter().map(|i| i.size).sum();
         let title = make_title(kind, &items);
 
-        let conn = connect_any(endpoint, addrs).await?;
+        let conn = match connect_any(endpoint, addrs).await {
+            Ok(c) => c,
+            Err(first) => {
+                if ld_transport::rebind(endpoint, 0).is_err() {
+                    return Err(first);
+                }
+                connect_any(endpoint, addrs).await?
+            }
+        };
         *ctl.conn.lock().unwrap() = Some(conn.clone());
         let peer_fp = ld_transport::peer_fingerprint(&conn)
             .context("получатель не предъявил сертификат")?;
@@ -341,7 +361,22 @@ impl Core {
         )
         .await?;
 
-        match read_msg(&mut recv).await? {
+        let reply = match read_msg(&mut recv).await {
+            Ok(m) => m,
+            Err(e) => {
+                let closed_by_peer = matches!(
+                    conn.close_reason(),
+                    Some(quinn::ConnectionError::ApplicationClosed(c)) if c.error_code == quinn::VarInt::from_u32(0)
+                );
+                if closed_by_peer {
+                    self.emit(Event::Rejected { id });
+                    return Ok(SendOutcome::Rejected);
+                }
+                return Err(e);
+            }
+        };
+
+        match reply {
             Message::Accept => {}
             Message::Reject => {
                 self.emit(Event::Rejected { id });
@@ -460,6 +495,15 @@ impl Core {
         };
         let title = make_title(kind, &items);
 
+        let preview = if kind == Kind::Files {
+            match preview {
+                Some(p) => tokio::task::spawn_blocking(move || sanitize_preview(&p)).await.ok().flatten(),
+                None => None,
+            }
+        } else {
+            preview.map(|t| t.chars().take(300).collect::<String>())
+        };
+
         let known = self.store.lock().unwrap().get(&peer_fp).cloned();
         let trusted = known.as_ref().map_or(false, |d| d.trusted);
 
@@ -505,6 +549,7 @@ impl Core {
         if decision == Decision::Reject {
             let _ = write_msg(&mut send, &Message::Reject).await;
             let _ = send.finish();
+            let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
             self.emit(Event::Rejected { id });
             return Ok(());
         }
@@ -693,6 +738,18 @@ fn closed_by_sender(conn: &quinn::Connection) -> bool {
         conn.close_reason(),
         Some(quinn::ConnectionError::ApplicationClosed(c)) if c.error_code == quinn::VarInt::from_u32(CANCEL_CODE)
     )
+}
+
+fn friendly(e: &anyhow::Error) -> String {
+    let s = format!("{e:#}");
+    let l = s.to_lowercase();
+    if l.contains("closed by peer: 0") {
+        "Получатель закрыл соединение".into()
+    } else if l.contains("таймаут") || l.contains("timed out") {
+        "Устройство не отвечает. Откройте LocalDrop на нём и проверьте, что оба устройства в одной сети".into()
+    } else {
+        s
+    }
 }
 
 fn collect(paths: &[PathBuf]) -> Result<Vec<Source>> {

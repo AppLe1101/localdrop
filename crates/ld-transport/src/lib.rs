@@ -22,6 +22,20 @@ fn transport() -> Result<Arc<TransportConfig>> {
     Ok(Arc::new(t))
 }
 
+pub fn rebind(ep: &Endpoint, port: u16) -> Result<u16> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    s.set_reuse_address(true)?;
+    #[cfg(all(unix, not(any(target_os = "solaris", target_os = "illumos"))))]
+    s.set_reuse_port(true)?;
+    s.set_nonblocking(true)?;
+    s.bind(&SocketAddr::from(([0,0,0,0], port)).into())?;
+    let sock: std::net::UdpSocket = s.into();
+    let actual = sock.local_addr()?.port();
+    ep.rebind(sock)?;
+    Ok(actual)
+}
+
 // QUIC-server
 pub fn server_endpoint(addr: SocketAddr, id: &Identity) -> Result<Endpoint> {
     let p = provider();

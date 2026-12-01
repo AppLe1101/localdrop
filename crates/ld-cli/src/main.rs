@@ -51,6 +51,8 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long, default_value_t = 53317)]
         port: u16,
+        #[arg(long, value_parser = ["classic", "oc"], default_value = "classic")]
+        style: String,
     },
 }
 
@@ -154,7 +156,7 @@ fn spawn_console(core: Arc<Core>) {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let cmd = cli.cmd.unwrap_or(Cmd::Tui { name: None, dir: PathBuf::from("downloads"), port: 53317 });
+    let cmd = cli.cmd.unwrap_or(Cmd::Tui { name: None, dir: PathBuf::from("downloads"), port: 53317, style: "classic".into() });
     let profile = cli.profile.clone().unwrap_or_else(|| match &cmd {
         Cmd::Listen { name, .. } => name.clone(),
         Cmd::Tui { .. } => "tui".to_string(),
@@ -259,13 +261,13 @@ async fn main() -> Result<()> {
             println!("Device deleted: {n}");
         }
 
-        Cmd::Tui { name, dir, port } => {
+        Cmd::Tui { name, dir, port, style } => {
             let name = name.unwrap_or_else(|| {
                 std::env::var("COMPUTERNAME")
                     .or_else(|_| std::env::var("HOSTNAME"))
                     .unwrap_or_else(|_| "LocalDrop CLI".into())
             });
-            tui::run(name, dir, port, dd).await?;
+            tui::run(name, dir, port, dd, style == "oc").await?;
         }
     }
     Ok(())

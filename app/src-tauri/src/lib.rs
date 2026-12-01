@@ -22,6 +22,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::WindowEvent;
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_opener::OpenerExt;
 use tokio::sync::broadcast::error::RecvError;
 use clipboard_rs::{common::RustImage, Clipboard, ClipboardContext, ContentFormat};
 
@@ -49,6 +50,7 @@ struct AppState {
     settings: Mutex<Settings>,
     meta: Arc<Mutex<HashMap<u64, TransferMeta>>>,
     last_trusted: Mutex<Vec<String>>,
+    server: quinn::Endpoint,
 }
 
 impl AppState {
@@ -164,6 +166,15 @@ struct Queued {
 struct SendResult {
     id: u64,
     outcome: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FilePreview {
+    kind: &'static str,
+    data: Option<String>,
+    text: Option<String>,
+    size: u64,
 }
 
 // COMMANDS: GLOBAL
@@ -736,6 +747,8 @@ fn spawn_watchdog(app: AppHandle) {
                 if let Err(e) = s.discovery.restart() {
                     eprintln!("не удалось перезапустить обнаружение: {e:#}");
                 }
+                let _ = ld_transport::rebind(&s.server, s.port);
+                let _ = ld_transport::rebind(&s.client, 0);
             }
         }
     });
@@ -776,6 +789,36 @@ fn queue_paths(app: &AppHandle, paths: Vec<String>) {
         show_main(&app);
         let _ = app.emit("external-files", ());
     });
+}
+
+#[tauri::command]
+async fn file_preview(path: String, big: bool) -> Result<FilePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = PathBuf::from(&path);
+        let meta = std::fs::metadata(&p).map_err(|_| "Файл не найден".to_string())?;
+        let ext = ld_core::ext_of(&p);
+        let mut out = FilePreview { kind: "other", data: None, text: None, size: meta.len() };
+        if ld_core::is_image_ext(&ext) && meta.len() <= ld_core::MAX_IMG_SRC {
+            let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;
+            if let Some(d) = ld_core::thumb_data_url(&bytes, if big { 1400 } else { 160 }) {
+                out.kind = "image";
+                out.data = Some(d);
+            }
+        } else if ld_core::is_text_ext(&ext) {
+            if let Some(t) = ld_core::text_head(&p, if big { 6000 } else { 300 }) {
+                out.kind = "text";
+                out.text = Some(t);
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_path(app: AppHandle, path: String) -> Result<(), String> {
+    app.opener().open_path(path, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1055,6 +1098,8 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
     let port = server.local_addr()?.port();
     let client = ld_transport::client_endpoint(&id)?;
 
+    let server_handle = server.clone();
+
     let downloads = settings
         .download_dir
         .as_ref()
@@ -1207,7 +1252,30 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
         settings: Mutex::new(settings),
         meta,
         last_trusted: Mutex::new(Vec::new()),
+        server: server_handle
     })
+}
+
+fn spawn_health(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut fails = 0u32;
+        loop {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let Some(s) = app.try_state::<AppState>() else { continue };
+            if s.core.self_check(&s.client, s.port).await {
+                fails = 0;
+                continue;
+            }
+            fails += 1;
+            if fails >= 2 {
+                fails = 0;
+                eprintln!("приём не отвечает: пересоздаём сокеты");
+                let _ = ld_transport::rebind(&s.server, s.port);
+                let _ = ld_transport::rebind(&s.client, 0);
+                let _ = s.discovery.restart();
+            }
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1238,6 +1306,7 @@ pub fn run() {
             }
             spawn_watchdog(app.handle().clone());
             spawn_manual_refresh(app.handle().clone());
+            spawn_health(app.handle().clone());
             queue_paths(app.handle(), paths_from_args(&std::env::args().collect::<Vec<_>>()));
             match build_tray(app.handle()) {
                 Ok(()) => TRAY_OK.store(true, Ordering::Relaxed),
@@ -1316,7 +1385,9 @@ pub fn run() {
             add_manual_peer,
             list_manual_peers,
             remove_manual_peer,
-            my_addresses
+            my_addresses,
+            file_preview,
+            open_path
         ])
         .build(tauri::generate_context!())
         .expect("LocalDrop startup error")

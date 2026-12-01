@@ -21,6 +21,7 @@ struct IncomingSheet: View {
                 }
 
                 Group {
+                    IncomingPreviewView(preview: req.preview, name: req.name)
                     if req.isText {
                         Text(req.preview ?? "").frame(maxWidth: .infinity, alignment: .leading)
                     } else {

@@ -94,3 +94,4 @@ export type WebEvent =
 
 export interface ManualView { addr: string; name: string }
 export interface MyAddrs { ips: string[]; port: number }
+export interface FilePreview { kind: "image" | "text" | "other"; data: string | null; text: string | null; size: number }

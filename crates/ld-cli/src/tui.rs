@@ -1,5 +1,5 @@
 //! Консольный интерфейс LocalDrop (ratatui + crossterm).
-//! Запуск: `ld-cli` или `ld-cli tui`.
+//! Запуск: `localdrop-cli` или `localdrop-cli tui`.
 
 use anyhow::Result;
 use crossterm::event::{
@@ -28,6 +28,14 @@ use tokio::sync::{
     broadcast::error::RecvError,
     mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
 };
+
+mod oc;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Skin {
+    Classic,
+    Oc,
+}
 
 const DEFAULT_PORT: u16 = 53317;
 const ACC: Color = Color::Rgb(10, 132, 255);
@@ -79,7 +87,6 @@ enum Content {
 
 enum Msg {
     Log(String),
-    /// Устройство добавлено или перепроверено вручную (save: сохранить в файл)
     Added(Peer, bool),
     Gone(String),
     Conflict(u64, Peer, Content),
@@ -107,10 +114,15 @@ struct App {
     conflict: Option<(Peer, Content)>,
     help: bool,
     quit: bool,
+    hist: Vec<String>,
+    hist_pos: Option<usize>,
+    draft: String,
+    skin: Skin,
+    frame: u64,
+    start: Instant,
 }
 
-// ───────────── Вспомогательное ─────────────
-
+// Additional
 fn human(n: u64) -> String {
     let mut v = n as f64;
     for u in ["Б", "КБ", "МБ", "ГБ"] {
@@ -134,7 +146,6 @@ fn parse_addr(s: &str) -> Result<SocketAddr, String> {
     Ok(a)
 }
 
-/// Пути из строки: перетащенный файл вставляется с кавычками или с экранированными пробелами
 fn parse_paths(s: &str) -> Vec<PathBuf> {
     let s = s.trim();
     let strip = |t: &str| t.trim_matches(|c: char| c == '"' || c == '\'').to_string();
@@ -192,8 +203,7 @@ fn block(title: &str, color: Color) -> Block<'static> {
         .title(Span::styled(format!(" {title} "), Style::default().fg(color).add_modifier(Modifier::BOLD)))
 }
 
-// ───────────── Состояние ─────────────
-
+// State
 impl App {
     fn say(&mut self, s: impl Into<String>) {
         self.log.push(s.into());
@@ -242,8 +252,6 @@ impl App {
         lines.push(format!("{key}\t{label}"));
         let _ = std::fs::write(path, lines.join("\n"));
     }
-
-    // ───── События ядра, обнаружения и фоновых задач ─────
 
     fn on_core(&mut self, e: Event) {
         match e {
@@ -326,7 +334,7 @@ impl App {
         match e {
             DiscoveryEvent::Found(p) => {
                 if p.fp.as_deref() == Some(self.fp.as_str()) {
-                    return; // это мы сами
+                    return;
                 }
                 if let Some(fp) = &p.fp {
                     let dups: Vec<String> = self
@@ -378,11 +386,13 @@ impl App {
     }
 
     fn on_tick(&mut self) {
-        self.trusted = self.core.devices().into_iter().filter(|d| d.trusted).map(|d| d.fingerprint).collect();
+        self.frame = self.frame.wrapping_add(1);
+        if self.frame % 4 == 0 {
+            self.trusted = self.core.devices().into_iter().filter(|d| d.trusted).map(|d| d.fingerprint).collect();
+        }
     }
 
-    // ───── Ввод ─────
-
+    // Input
     fn on_term(&mut self, e: TermEvent) {
         match e {
             TermEvent::Key(k) if k.kind != KeyEventKind::Release => self.on_key(k),
@@ -393,6 +403,7 @@ impl App {
 
     fn on_key(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
         if ctrl && k.code == KeyCode::Char('c') {
             self.quit = true;
             return;
@@ -418,8 +429,18 @@ impl App {
             return;
         }
         match k.code {
+            KeyCode::Up if ctrl || alt => self.hist_prev(),
+            KeyCode::Down if ctrl || alt => self.hist_next(),
+            KeyCode::Char('p') if ctrl => self.hist_prev(),
+            KeyCode::Char('n') if ctrl => self.hist_next(),
             KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
             KeyCode::Down => {
+                if self.cursor + 1 < self.peers.len() {
+                    self.cursor += 1;
+                }
+            }
+            KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right => {
                 if self.cursor + 1 < self.peers.len() {
                     self.cursor += 1;
                 }
@@ -446,10 +467,19 @@ impl App {
             KeyCode::Enter => self.submit(),
             KeyCode::Backspace => {
                 self.input.pop();
+                self.hist_pos = None;
             }
-            KeyCode::Esc => self.input.clear(),
+            KeyCode::Esc => {
+                let active = self.trs.iter().any(|t| t.send && matches!(t.st, St::Waiting | St::Active));
+                if self.skin == Skin::Oc && self.input.is_empty() && active {
+                    self.cancel_all();
+                } else {
+                    self.input.clear();
+                }
+                self.hist_pos = None;
+            }
             KeyCode::Char('?') if self.input.is_empty() => self.help = true,
-            KeyCode::Char(c) if !ctrl => self.input.push(c),
+            KeyCode::Char(c) if !ctrl => {self.input.push(c); self.hist_pos = None;},
             _ => {}
         }
     }
@@ -460,9 +490,54 @@ impl App {
         if line.is_empty() {
             return;
         }
+        self.push_history(&line);
         match line.strip_prefix('/') {
             Some(cmd) => self.command(cmd),
             None => self.send_paths(&line),
+        }
+    }
+
+    fn push_history(&mut self, line: &str) {
+        if self.hist.last().map(String::as_str) != Some(line) {
+            self.hist.push(line.to_string());
+            if self.hist.len() > 200 {
+                self.hist.remove(0);
+            }
+            let saved: Vec<&str> =
+                self.hist.iter().map(String::as_str).filter(|l| !l.starts_with("/text")).collect();
+            let _ = std::fs::write(self.dd.join("history.txt"), saved.join("\n"));
+        }
+        self.hist_pos = None;
+        self.draft.clear();
+    }
+
+    fn hist_prev(&mut self) {
+        if self.hist.is_empty() {
+            return;
+        }
+        let pos = match self.hist_pos {
+            None => {
+                self.draft = self.input.clone();
+                self.hist.len() - 1
+            }
+            Some(0) => 0,
+            Some(p) => p - 1,
+        };
+        self.hist_pos = Some(pos);
+        self.input = self.hist[pos].clone();
+    }
+
+    fn hist_next(&mut self) {
+        match self.hist_pos {
+            None => {}
+            Some(p) if p + 1 < self.hist.len() => {
+                self.hist_pos = Some(p + 1);
+                self.input = self.hist[p + 1].clone();
+            }
+            Some(_) => {
+                self.hist_pos = None;
+                self.input = std::mem::take(&mut self.draft);
+            }
         }
     }
 
@@ -529,6 +604,11 @@ impl App {
                 Some((p, c)) => self.spawn_send(p, c, true),
                 None => self.say("Нечего подтверждать"),
             },
+            "style" => match rest {
+                "oc" | "opencode" => self.skin = Skin::Oc,
+                "classic" => self.skin = Skin::Classic,
+                _ => self.say("Использование: /style oc | classic"),
+            }
             _ => self.say(format!("Неизвестная команда /{name}. Список: /help")),
         }
     }
@@ -618,7 +698,6 @@ impl App {
     }
 }
 
-/// Проверяет адрес и сообщает результат через канал
 fn probe_task(
     core: Arc<Core>,
     client: quinn::Endpoint,
@@ -664,9 +743,11 @@ fn probe_task(
     });
 }
 
-// ───────────── Отрисовка ─────────────
-
+// Display
 fn ui(f: &mut Frame, a: &App) {
+    if a.skin == Skin::Oc {
+        return oc::ui(f, a);
+    }
     let area = f.area();
     let rows = Layout::default()
         .direction(Dir::Vertical)
@@ -708,7 +789,6 @@ fn header(f: &mut Frame, r: Rect, a: &App) {
     f.render_widget(Paragraph::new(line), r);
 }
 
-/// Отпечаток для краткого показа (первые 16 символов hex)
 fn hex_to_fp(hex: &str) -> [u8; 32] {
     let mut out = [0u8; 32];
     for (i, b) in out.iter_mut().enumerate() {
@@ -836,7 +916,7 @@ fn input(f: &mut Frame, r: Rect, a: &App) {
 }
 
 fn hints(f: &mut Frame, r: Rect) {
-    let t = " Tab отметить · ↑↓ устройства · Ctrl+A все · Ctrl+X отмена · ? помощь · Ctrl+C выход";
+    let t = " Tab отметить · ↑↓ устройства · Ctrl+↑↓ история · Ctrl+A все · Ctrl+X отмена · ? помощь · Ctrl+C выход";
     f.render_widget(Paragraph::new(Span::styled(t, Style::default().fg(MUTED))), r);
 }
 
@@ -893,12 +973,13 @@ fn modal(f: &mut Frame, area: Rect, i: &Inc) {
 }
 
 fn help(f: &mut Frame, area: Rect) {
-    let r = centered(72, 22, area);
+    let r = centered(85, 23, area);
     f.render_widget(Clear, r);
-    let rows: [(&str, &str); 14] = [
+    let rows: [(&str, &str); 15] = [
         ("путь или перетащить файл", "отправить на отмеченные устройства (или под курсором)"),
         ("Tab / Ctrl+A", "отметить устройство / всех"),
         ("↑ ↓", "курсор по устройствам"),
+        ("Ctrl+↑ ↓  или  Ctrl+P N", "история введённых строк"),
         ("/add ip[:порт] [имя]", "добавить устройство по адресу"),
         ("/text сообщение", "отправить текст"),
         ("/trust  /untrust", "доверять устройству под курсором"),
@@ -925,9 +1006,8 @@ fn help(f: &mut Frame, area: Rect) {
     f.render_widget(Paragraph::new(lines).block(block("Помощь", ACC)), r);
 }
 
-// ───────────── Запуск ─────────────
-
-pub async fn run(name: String, dir: PathBuf, port: u16, dd: PathBuf) -> Result<()> {
+// Launch
+pub async fn run(name: String, dir: PathBuf, port: u16, dd: PathBuf, oc: bool) -> Result<()> {
     let id = Identity::load_or_create(&dd.join("identity"))?;
     let store = TrustStore::load(dd.join("trusted.json"))?;
     let core = Core::new(id.fingerprint, store);
@@ -949,6 +1029,13 @@ pub async fn run(name: String, dir: PathBuf, port: u16, dd: PathBuf) -> Result<(
             let _ = core.run_receiver(server, dir).await;
         });
     }
+
+    let hist: Vec<String> = std::fs::read_to_string(dd.join("history.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
 
     let (tx, mut rx) = unbounded_channel::<Msg>();
     let mut app = App {
@@ -973,9 +1060,14 @@ pub async fn run(name: String, dir: PathBuf, port: u16, dd: PathBuf) -> Result<(
         conflict: None,
         help: false,
         quit: false,
+        hist,
+        hist_pos: None,
+        draft: String::new(),
+        skin: if oc { Skin::Oc } else { Skin::Classic },
+        frame: 0,
+        start: Instant::now(),
     };
 
-    // Устройства, добавленные вручную раньше: проверяем сразу и затем раз в 30 секунд
     let saved: Vec<(SocketAddr, String)> = std::fs::read_to_string(dd.join("manual.txt"))
         .unwrap_or_default()
         .lines()
@@ -1013,7 +1105,7 @@ async fn event_loop(
     msg_rx: &mut UnboundedReceiver<Msg>,
 ) -> Result<()> {
     let mut keys = EventStream::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let mut tick = tokio::time::interval(Duration::from_millis(70));
     loop {
         terminal.draw(|f| ui(f, app))?;
         tokio::select! {

@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import QuickLook
 
 private enum GKind { case batch, burst, single }
 private struct HGroup: Identifiable { let id: String; var items: [HistoryRecord]; var kind: GKind }
@@ -46,6 +47,7 @@ struct HistoryView: View {
     @State private var showCal = false
     @State private var open: Set<String> = []
     @State private var confirmClear = false
+    @State private var previewURL: URL?
 
     private let cal = Calendar.current
 
@@ -108,7 +110,7 @@ struct HistoryView: View {
                     Section(dayTitle(day)) {
                         ForEach(groups) { g in
                             if g.items.count == 1 {
-                                HistoryRow(r: g.items[0])
+                                HistoryRow(r: g.items[0], onPreview: { previewURL = $0 })
                                     .swipeActions { Button("Удалить", role: .destructive) { model.deleteRecords([g.items[0].id]) } }
                             } else {
                                 DisclosureGroup(isExpanded: Binding(
@@ -116,7 +118,7 @@ struct HistoryView: View {
                                     set: { if $0 { open.insert(g.id) } else { open.remove(g.id) } })
                                 ) {
                                     ForEach(g.items) { r in
-                                        HistoryRow(r: r, byPeer: g.kind == .batch)
+                                        HistoryRow(r: r, byPeer: g.kind == .batch, onPreview: { previewURL = $0 })
                                             .swipeActions { Button("Удалить", role: .destructive) { model.deleteRecords([r.id]) } }
                                     }
                                 } label: { GroupHeader(g: g) }
@@ -141,6 +143,7 @@ struct HistoryView: View {
                 RangeCalendar(range: $range, marks: marks).presentationDetents([.medium])
             }
         }
+        .quickLookPreview($previewURL)
     }
 }
 
@@ -182,6 +185,7 @@ private struct GroupHeader: View {
 struct HistoryRow: View {
     let r: HistoryRecord
     var byPeer = false
+    var onPreview: ((URL) -> Void)? = nil
 
     private var fileURL: URL? {
         guard let rel = r.relPath else { return nil }
@@ -196,8 +200,11 @@ struct HistoryRow: View {
     var body: some View {
         HStack(spacing: 12) {
             if !byPeer {
-                Image(systemName: r.isSend ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
-                    .font(.title2).foregroundStyle(r.status == "done" ? Color.accentColor : .secondary)
+                if r.text != nil {
+                    Image(systemName: "text.bubble.fill").font(.title3).foregroundStyle(Color.accentColor).frame(width: 40, height: 40)
+                } else {
+                    FileThumb(url: r.isSend ? nil : fileURL, name: r.name, size: 40)
+                }
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(byPeer ? r.peer : label).lineLimit(1)
@@ -220,6 +227,8 @@ struct HistoryRow: View {
                 }
             }
         }
+        .contentShape(Rectangle())
+        .onTapGesture { if let u = fileURL { onPreview?(u) } }
     }
 }
 
