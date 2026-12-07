@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Toast } from "../useLocalDrop";
 import type { MyInfo, SettingsData, Visibility } from "../types";
 import { getTheme, setTheme, type Theme } from "../theme";
@@ -25,6 +27,27 @@ const MODES: { key: Visibility; title: string; text: string }[] = [
     key: "off",
     title: "Выключено",
     text: "Ничего не принимать и скрыть устройство из списков. Отправлять файлы можно по-прежнему.",
+  },
+];
+
+const LINKS: { label: string; hint: string; url: string; icon: ReactNode }[] = [
+  {
+    label: "Страница приложения",
+    hint: "ablochko.com",
+    url: "https://ablochko.com/products/LocalDrop",
+    icon: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></>,
+  },
+  {
+    label: "Сообщить о проблеме",
+    hint: "GitHub Issues",
+    url: "https://github.com/AppLe1101/localdrop/issues",
+    icon: <><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" /></>,
+  },
+  {
+    label: "Конфиденциальность",
+    hint: "Политика",
+    url: "https://ablochko.com/info/privacy.html",
+    icon: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
   },
 ];
 
@@ -199,6 +222,13 @@ export default function SettingsView({ info, notify, onChanged }: Props) {
             Сохранить
           </button>
         </div>
+        <div className="srow">
+          <div className="grow">
+            <div className="label">Отпечаток</div>
+            <div className="value">Сверяйте его при добавлении устройств</div>
+          </div>
+          <code className="value">{info?.fpShort}</code>
+        </div>
         {!addrs || addrs.ips.length === 0 ? (
           <div className="srow"><div className="grow"><div className="label">Нет подключения к сети</div></div></div>
         ) : (
@@ -371,18 +401,31 @@ export default function SettingsView({ info, notify, onChanged }: Props) {
         </div>
       </div>
 
-      <div className="day">О устройстве</div>
+      <div className="day">О приложении</div>
       <div className="group glass">
-        <div className="srow">
-          <div className="grow">
-            <div className="label">Отпечаток</div>
-            <div className="value">Сверяйте его при добавлении устройств</div>
-          </div>
-          <code className="value">{info?.fpShort}</code>
-        </div>
         <div className="srow">
           <div className="grow"><div className="label">Приветствие</div><div className="value">Короткая подсказка по приложению</div></div>
           <button className="pill" onClick={() => window.dispatchEvent(new Event("ld-welcome"))}>Показать</button>
+        </div>
+        <div className="srow">
+          <div className="links-row">
+            {LINKS.map((l) => (
+              <button
+                key={l.url}
+                className="link-card glass"
+                onClick={() =>
+                  openUrl(l.url).catch(() =>
+                    notify({ kind: "error", title: "Не удалось открыть ссылку", text: l.url }, 5000),
+                  )
+                }
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{l.icon}</svg>
+                <b>{l.label}</b>
+                <small>{l.hint}</small>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </section>

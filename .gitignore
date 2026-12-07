@@ -12,5 +12,4 @@ downloads/
 *.db-wal
 *.db-shm
 .env
-README.md
 app/src-tauri/windows/installer.nsi
