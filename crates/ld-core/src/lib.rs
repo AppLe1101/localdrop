@@ -133,6 +133,10 @@ impl Core {
         })
     }
 
+    pub fn reload_devices(&self) -> Result<()> {
+        self.store.lock().unwrap().reload()
+    }
+
     pub async fn self_check(&self, client: &quinn::Endpoint, port: u16) -> bool {
         self.probe(client, SocketAddr::from(([127, 0, 0, 1], port))).await.is_ok()
     }

@@ -2161,91 +2161,468 @@ h1 {
 }
 
 /* Drop zone */
-.dz {
-  padding: 8px 14px 14px;
+.dz2 {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  position: relative;
+  overflow-x: hidden;
 }
 
-.dz-head {
+.dz2 .dz-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 2px 2px 8px;
   font-size: 13px;
   font-weight: 600;
   user-select: none;
+  padding: 2px 2px 0;
+  min-height: 28px;
 }
 
-.dz-area {
+.dz2 .dz-title {
+  letter-spacing: 0.2px;
+}
+
+.dz2 .dz-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--muted);
+  transition: background 0.15s, color 0.15s;
+}
+
+.dz2 .dz-close:hover {
+  background: var(--line);
+  color: var(--fg);
+}
+
+/* fx */
+.dz-scroll { position: relative; flex: 1; min-height: 0; display: flex; }
+.dz-scroll .dz-grid { flex: 1; min-height: 0; }
+
+.dz-fx {
+  position: absolute; left: 0; right: 0;
+  height: 30px; z-index: 2; pointer-events: none;
+  opacity: 0; transition: opacity .25s;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.dz-fx.top {
+  top: 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+  mask-image: linear-gradient(to bottom, #000, transparent);
+}
+.dz-fx.bot {
+  bottom: 0;
+  -webkit-mask-image: linear-gradient(to top, #000, transparent);
+  mask-image: linear-gradient(to top, #000, transparent);
+}
+.dz-scroll.fade-top .dz-fx.top,
+.dz-scroll.fade-bot .dz-fx.bot {
+  opacity: 1;
+}
+
+/* Shelf */
+.shelf {
+  border-radius: 18px;
+  padding: 12px 14px;
+  min-height: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+  transition: outline 0.15s, background 0.15s;
+}
+
+.shelf.filled {
+  min-height: 0;
+}
+
+.shelf-empty {
+  margin: auto;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+}
+
+.shelf-empty .hint {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.shelf-sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  opacity: 0.9;
+}
+
+.shelf-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shelf-head .link {
+  margin-left: 0;
+  font-weight: 500;
+}
+
+.shelf-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 112px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.shelf-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  padding: 3px 4px 3px 2px;
+  border-radius: 10px;
+  transition: background 0.12s;
+  min-width: 0;
+}
+
+.shelf-list li:hover {
+  background: var(--line);
+}
+
+.shelf-list li span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-list .icon-btn {
+  width: 24px;
+  height: 24px;
+  opacity: 0.7;
+  flex: none;
+}
+
+.shelf-list li:hover .icon-btn {
+  opacity: 1;
+}
+
+.shelf-text {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  max-height: 60px;
+  overflow: hidden;
+  line-height: 1.4;
+  padding: 2px 0;
+}
+
+.dz2.dragging .shelf {
+  outline: 2px dashed var(--accent);
+  outline-offset: -5px;
+  background: rgba(10, 132, 255, 0.06);
+}
+
+.dz-grid {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: max-content;
+  gap: 10px 8px;
+  align-content: start;
+  align-items: start;
+  padding: 2px 2px 4px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.dz-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  padding: 28px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.dz-empty .hint {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.dzc {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 12px;
-  text-align: center;
-  border: 2px dashed var(--orbit);
-  border-radius: 22px;
-  transition: border-color 0.2s, background 0.2s;
+  gap: 3px;
+  padding: 8px 6px 6px;
+  border-radius: 16px;
+  cursor: default;
+  transition: background 0.15s, transform 0.15s;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  flex-shrink: 0;
+  height: auto;
+  min-height: 108px;
 }
 
-.dz.dragging .dz-area {
+.dzc .bubble {
+  width: 66px;
+  height: 66px;
+  min-width: 66px;
+  min-height: 66px;
+  max-width: 100%;
+  animation: none;
+  position: relative;
+  flex: none;
+  flex-shrink: 0;
+}
+
+.dzc .avatar {
+  width: 54px;
+  height: 54px;
+  min-width: 54px;
+  min-height: 54px;
+  font-size: 22px;
+  flex-shrink: 0;
+  transition: transform 0.22s cubic-bezier(0.2, 1.3, 0.4, 1), box-shadow 0.2s;
+}
+
+.dzc.cur {
+  background: var(--line);
+}
+
+.dzc:hover {
+  background: rgba(120, 120, 128, 0.1);
+}
+
+.dzc .bubble {
+  width: 66px;
+  height: 66px;
+  max-width: 100%;
+  animation: none;
+  position: relative;
+  flex: none;
+}
+
+.dzc .avatar {
+  width: 54px;
+  height: 54px;
+  font-size: 22px;
+  transition: transform 0.22s cubic-bezier(0.2, 1.3, 0.4, 1), box-shadow 0.2s;
+}
+
+.dzc.picked .avatar {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
+.dzc.hover .avatar {
+  transform: scale(1.08);
+  box-shadow: 0 0 0 4px rgba(10, 132, 255, 0.45), 0 8px 20px rgba(10, 132, 255, 0.35);
+}
+
+.dzc.picked .check {
+  background: var(--accent);
   border-color: var(--accent);
-  background: var(--orbit-fill);
+  transform: scale(1.08);
 }
 
-.dz-hint {
-  margin: 0;
-  line-height: 1.4;
+.dzc .check {
+  top: 0;
+  right: 0;
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+  border-width: 2px;
 }
 
-.dz-peers {
+.dzc .cancel-x {
+  top: 0;
+  left: auto;
+  right: 0;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+}
+
+.dzc .peer-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  width: 100%;
+  max-width: 100%;
+  padding: 0 4px;
+  text-align: center;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.dzc .peer-status {
+  font-size: 11px;
+  min-height: 14px;
+  line-height: 1.2;
+  text-align: center;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px;
+  box-sizing: border-box;
+}
+
+.dz-num {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 3;
+  font-size: 10px;
+  line-height: 15px;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--glass-strong);
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  border: 1px solid var(--line);
+}
+
+.dz-pin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: 10px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--muted);
+  font-size: 13px;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+  background: transparent;
+}
+
+.dzc:hover .dz-pin,
+.dz-pin.on {
+  opacity: 1;
+}
+
+.dz-pin:hover {
+  background: var(--line);
+}
+
+.dz-pin.on {
+  color: var(--warn);
+}
+
+/* Messages & keys */
+.dz-msg {
+  margin: 0;
+  font-size: 12px;
+  color: var(--warn);
+  text-align: center;
+  padding: 0 4px;
+}
+
+.dz-keys {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+  text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 5px 6px;
+  padding: 0 4px 2px;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+
+.dz-keys .kbd {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--line);
+  border: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.dz-keys-sep {
+  opacity: 0.5;
+  margin: 0 2px;
+}
+
+/* Footer / actions */
+.dz-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 0;
+  flex: none;
+  min-width: 0;
   width: 100%;
 }
 
-.dz .peer {
-  position: static;
-  transform: none;
-  transition: none;
+.dz-actions {
+  display: flex;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
 }
 
-.dz .bubble {
-  width: 72px;
-  height: 72px;
+.dz2 .dz-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px;
+  font-size: 13px;
+  border-radius: 12px;
+  justify-content: center;
 }
 
-.dz .avatar {
-  width: 56px;
-  height: 56px;
-  font-size: 22px;
+.dz2 .dz-send {
+  flex: 1.35;
+  min-width: 0;
+  padding: 9px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 12px;
+  justify-content: center;
 }
 
-.dz-code {
-  padding: 8px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 14px;
-  font-size: 12px;
-}
-
-.dz-code b {
-  display: block;
-  font-size: 20px;
-  letter-spacing: 2px;
-  color: var(--accent);
-}
-
-.dz-code-digits {
-  letter-spacing: 2px;
-}
-
-.dz-code small {
-  color: var(--muted);
-  font-size: 11px;
+.dz2 .dz-send:disabled {
+  opacity: 0.4;
 }
 
 .kbd {
@@ -3165,6 +3542,9 @@ h1 {
 }
 :root[data-fx="flat"] .topfx i { display: none; }
 :root[data-fx="flat"] .overlay { background: rgba(0,0,0,.45); }
+:root[data-fx="flat"] .dz-fx { backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-fx="flat"] .dz-fx.top { background: linear-gradient(to bottom, var(--tint), transparent); }
+:root[data-fx="flat"] .dz-fx.bot { background: linear-gradient(to top, var(--tint), transparent); }
 
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {

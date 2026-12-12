@@ -27,6 +27,7 @@ pub struct Settings {
     pub dropzone_hotkey: Option<String>,
     pub discoverable: Discoverable,
     pub manual_peers: Vec<ManualPeer>,
+    pub dz_pos: Option<(i32, i32)>,
 }
 
 impl Settings {

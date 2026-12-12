@@ -1,4 +1,6 @@
 mod settings;
+#[cfg(windows)]
+mod jumplist;
 
 use anyhow::Context;
 use ld_core::{Core, Decision, DeviceInfo, Direction, Event, Payload, SendOutcome, Visibility, PROTOCOL_VERSION};
@@ -521,9 +523,7 @@ fn set_quit_on_close(quit: bool, state: State<'_, AppState>) -> Result<(), Strin
 
 #[tauri::command]
 fn hide_dropzone(app: AppHandle) {
-    if let Some(w) = app.get_webview_window("dropzone") {
-        let _ = w.hide();
-    }
+    hide_dz(&app);
 }
 
 #[tauri::command]
@@ -584,7 +584,7 @@ fn set_discoverable(mode: Discoverable, state: State<'_, AppState>) -> Result<()
 }
 
 static TRAY_OK: AtomicBool = AtomicBool::new(false);
-static DZ_PLACED: AtomicBool = AtomicBool::new(false);
+static DZ_POS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static SELF_SEEN: AtomicBool = AtomicBool::new(false);
 static ANNOUNCE_AT: AtomicU64 = AtomicU64::new(0);
 
@@ -623,23 +623,84 @@ fn register_hotkey(app: &AppHandle, accel: &str) -> Result<(), String> {
     .map_err(|e| format!("Unable to set «{accel}»: {e}"))
 }
 
-fn toggle_dropzone(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("dropzone") else {return};
-    if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
-        return;
-    }
+fn save_dz_pos(app: &AppHandle) {
+    let pos = *DZ_POS.lock().unwrap();
+    let (Some(p), Some(s)) = (pos, app.try_state::<AppState>()) else { return };
+    s.settings.lock().unwrap().dz_pos = Some(p);
+    let _ = s.persist();
+}
 
-    if !DZ_PLACED.swap(true, Ordering::Relaxed) {
-        if let (Ok(Some(m)), Ok(win)) = (app.primary_monitor(), w.outer_size()) {
-            let (s, p) = (m.size(), m.position());
-            let x = p.x + s.width as i32 - win.width as i32 - 24;
-            let y = p.y + s.height as i32 - win.height as i32 - 100;
+fn dz_on_screen(app: &AppHandle, x: i32, y: i32) -> bool {
+    app.available_monitors().unwrap_or_default().iter().any(|m| {
+        let (p, s) = (m.position(), m.size());
+        x >= p.x - 40 && y >= p.y - 10 && x < p.x + s.width as i32 - 120 && y < p.y + s.height as i32 - 60
+    })
+}
+
+fn hide_dz(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("dropzone") {
+        save_dz_pos(app);
+        let _ = w.hide();
+    }
+}
+
+fn show_dropzone(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("dropzone") else {return};
+    let saved = app.try_state::<AppState>().and_then(|s| {
+        let p = s.settings.lock().unwrap().dz_pos;
+        p
+    });
+    match saved.filter(|(x, y)| dz_on_screen(app, *x, *y)) {
+        Some((x, y)) => {
             let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        None => {
+            if let (Ok(Some(m)), Ok(win)) = (app.primary_monitor(), w.outer_size()) {
+                let (s, p) = (m.size(), m.position());
+                let x = p.x + s.width as i32 - win.width as i32 - 24;
+                let y = p.y + s.height as i32 - win.height as i32 - 100;
+                let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+            }
         }
     }
     let _ = w.show();
     let _ = w.set_focus();
+    let _ = app.emit_to("dropzone", "dz-shown", ());
+}
+
+fn toggle_dropzone(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("dropzone") else {return};
+    if w.is_visible().unwrap_or(false) {
+        hide_dz(app);
+    } else {
+        show_dropzone(app);
+    }
+}
+
+fn paste_dropzone(app: &AppHandle) {
+    show_dropzone(app);
+    let _ = app.emit_to("dropzone", "dz-paste", ());
+}
+
+fn has_arg(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+fn handle_launch(app: &AppHandle, args: &[String]) {
+    if has_arg(args, "--quit") {
+        app.exit(0);
+        return;
+    }
+    if has_arg(args, "--dz-paste") {
+        paste_dropzone(app);
+        return;
+    }
+    let p = paths_from_args(args);
+    if p.is_empty() {
+        show_main(app);
+    } else {
+        queue_paths(app, p);
+    }
 }
 
 #[tauri::command]
@@ -681,6 +742,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let show = MenuItem::with_id(app, "show", "Открыть LocalDrop", true, None::<&str>)?;
     let dz = MenuItem::with_id(app, "dropzone", "Drop Zone", true, None::<&str>)?;
+    let dzc = MenuItem::with_id(app, "dz_clip", "Отправить буфер обмена", true, None::<&str>)?;
     let mut items = Vec::new();
     for (mode, id, label) in [
         (Visibility::Everyone, "vis_everyone", "Все"),
@@ -693,7 +755,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let submenu = Submenu::with_items(app, "Приём файлов", true, &refs)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &dz, &submenu, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &dz, &dzc, &submenu, &sep, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id("main")
         .tooltip("LocalDrop")
@@ -702,6 +764,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "dropzone" => toggle_dropzone(app),
+            "dz_clip" => paste_dropzone(app),
             "vis_everyone" => { let _ = apply_visibility(app, Visibility::Everyone); }
             "vis_trusted" => { let _ = apply_visibility(app, Visibility::TrustedOnly); }
             "vis_off" => { let _ = apply_visibility(app, Visibility::Off); }
@@ -1280,11 +1343,13 @@ fn spawn_health(app: AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    jumplist::install();
+
     let mut builder = tauri::Builder::default().manage(ExternalPaths::default());
     if std::env::var("LOCALDROP_PROFILE").is_err() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            let p = paths_from_args(&args);
-            if p.is_empty() {show_main(app)} else {queue_paths(app, p);}
+            handle_launch(app, &args);
         }));
     }
     
@@ -1307,7 +1372,8 @@ pub fn run() {
             spawn_watchdog(app.handle().clone());
             spawn_manual_refresh(app.handle().clone());
             spawn_health(app.handle().clone());
-            queue_paths(app.handle(), paths_from_args(&std::env::args().collect::<Vec<_>>()));
+            let args: Vec<String> = std::env::args().collect();
+            queue_paths(app.handle(), paths_from_args(&args));
             match build_tray(app.handle()) {
                 Ok(()) => TRAY_OK.store(true, Ordering::Relaxed),
                 Err(e) => eprintln!("tray icon creation failed: {e}"),
@@ -1316,8 +1382,16 @@ pub fn run() {
             if let Err(e) = register_hotkey(app.handle(), &hk) {
                 eprintln!("hotkey: {e}");
             }
-            let minimized = std::env::args().any(|a| a == "--minimized");
-            if !(minimized && TRAY_OK.load(Ordering::Relaxed)) {
+            let minimized = has_arg(&args, "--minimized");
+            if has_arg(&args, "--quit") {
+                app.handle().exit(0);
+            } else if has_arg(&args, "--dz-paste") {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(900)).await;
+                    paste_dropzone(&handle);
+                });
+            } else if !(minimized && TRAY_OK.load(Ordering::Relaxed)) {
                 show_main(app.handle());
             }
             #[cfg(target_os = "macos")]
@@ -1328,11 +1402,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::Moved(pos) if window.label() == "dropzone" => {
+                *DZ_POS.lock().unwrap() = Some((pos.x, pos.y));
+            }
+            WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == "dropzone" {
                     api.prevent_close();
-                    let _ = window.hide();
+                    hide_dz(window.app_handle());
                     return;
                 }
                 let quit = window
@@ -1347,6 +1424,7 @@ pub fn run() {
                     window.app_handle().exit(0);
                 }
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             my_info,

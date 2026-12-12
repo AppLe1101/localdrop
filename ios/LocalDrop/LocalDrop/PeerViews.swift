@@ -7,12 +7,6 @@
 
 import SwiftUI
 
-func peerHue(_ s: String) -> Double {
-    var h = 7
-    for u in s.unicodeScalars { h = (h &* 31 &+ Int(u.value)) % 360 }
-    return Double(h) / 360.0
-}
-
 func activeTransfer(for peer: FfiPeer, in items: [TransferItem]) -> TransferItem? {
     items.first { $0.isSend && $0.peerName == peer.name && ($0.status == .waiting || $0.status == .active) }
 }

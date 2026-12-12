@@ -708,6 +708,8 @@ public protocol LocalDropProtocol : AnyObject {
     
     func refreshNetwork()  -> UInt16
     
+    func reloadDevices() throws 
+    
     func renameDevice(fingerprint: String, name: String) throws  -> Bool
     
     func respond(id: UInt64, decision: FfiDecision)  -> Bool
@@ -786,6 +788,15 @@ public convenience init(dataDir: String, downloadDir: String, deviceName: String
     }
 
     
+public static func newSender(dataDir: String, deviceName: String)throws  -> LocalDrop {
+    return try  FfiConverterTypeLocalDrop.lift(try rustCallWithError(FfiConverterTypeLdError.lift) {
+    uniffi_ld_ffi_fn_constructor_localdrop_new_sender(
+        FfiConverterString.lower(dataDir),
+        FfiConverterString.lower(deviceName),$0
+    )
+})
+}
+    
 
     
 open func cancel(id: UInt64) -> Bool {
@@ -858,6 +869,12 @@ open func refreshNetwork() -> UInt16 {
     uniffi_ld_ffi_fn_method_localdrop_refresh_network(self.uniffiClonePointer(),$0
     )
 })
+}
+    
+open func reloadDevices()throws  {try rustCallWithError(FfiConverterTypeLdError.lift) {
+    uniffi_ld_ffi_fn_method_localdrop_reload_devices(self.uniffiClonePointer(),$0
+    )
+}
 }
     
 open func renameDevice(fingerprint: String, name: String)throws  -> Bool {
@@ -1780,6 +1797,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_ld_ffi_checksum_method_localdrop_refresh_network() != 53738) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_ld_ffi_checksum_method_localdrop_reload_devices() != 2983) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_ld_ffi_checksum_method_localdrop_rename_device() != 11319) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1808,6 +1828,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_ld_ffi_checksum_constructor_localdrop_new() != 27020) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_ld_ffi_checksum_constructor_localdrop_new_sender() != 52183) {
         return InitializationResult.apiChecksumMismatch
     }
 

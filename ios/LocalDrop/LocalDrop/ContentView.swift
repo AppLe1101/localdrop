@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import PhotosUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
@@ -21,6 +22,13 @@ struct ContentView: View {
     @State private var showTransfers = false
     @State private var composing = false
     @State private var draft = ""
+    
+    @State private var showPhotos = false
+    @State private var showCamera = false
+    @State private var chooser = false
+    @State private var noCamera = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var loadingPicked = false
 
     private var visible: [FfiPeer] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -29,6 +37,37 @@ struct ContentView: View {
     private var awaiting: [TransferItem] { model.transfers.filter { $0.code != nil } }
     private var activeCount: Int { model.transfers.filter { $0.status == .waiting || $0.status == .active }.count }
     private var allSelected: Bool { !visible.isEmpty && visible.allSatisfy { model.selected.contains($0.id) } }
+    
+    private func handlePicked(_ urls: [URL]) {
+        guard !urls.isEmpty else {
+            multiPending = false
+            importTarget = nil
+            return
+        }
+        if multiPending { model.sendFiles(urls, to: model.selectedPeers) }
+        else if let p = importTarget { model.send(urls: urls, to: p) }
+        else { model.stage(urls: urls) }
+        multiPending = false
+        importTarget = nil
+    }
+    
+    private func openCamera() {
+        if UIImagePickerController.isSourceTypeAvailable(.camera) { showCamera = true } else { noCamera = true }
+    }
+    
+    private func loadPhotos(_ items: [PhotosPickerItem]) {
+        guard !items.isEmpty else { return }
+        loadingPicked = true
+        Task { @MainActor in
+            var urls: [URL] = []
+            for it in items {
+                if let f = try? await it.loadTransferable(type: PickedFile.self) { urls.append(f.url) }
+            }
+            photoItems = []
+            loadingPicked = false
+            handlePicked(urls)
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -50,13 +89,24 @@ struct ContentView: View {
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item, .folder],
                       allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result, !urls.isEmpty {
-                if multiPending { model.sendFiles(urls, to: model.selectedPeers) }
-                else if let p = importTarget { model.send(urls: urls, to: p) }
-                else { model.stage(urls: urls) }
+            if case .success(let urls) = result { handlePicked(urls) } else { handlePicked([]) }
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]))
+        .onChange(of: photoItems) { _, items in loadPhotos(items) }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { url in
+                showCamera = false
+                handlePicked(url.map { [$0] } ?? [])
             }
-            multiPending = false
-            importTarget = nil
+            .ignoresSafeArea()
+        }
+        .confirmationDialog("Что отправить?", isPresented: $chooser, titleVisibility: .visible) {
+            sourceButtons(resetRouting: false)
+        }
+        .alert("Камера недоступна", isPresented: $noCamera) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("На этом устройстве нет камеры или доступ к ней запрещён в Настройках iOS.")
         }
         .alert("Текст для отправки", isPresented: $composing) {
             TextField("Введите текст", text: $draft)
@@ -181,12 +231,12 @@ struct ContentView: View {
         Haptics.tick()
         if model.multi { model.toggle(peer) }
         else if model.hasStaged { model.sendStaged(to: [peer]) }
-        else { importTarget = peer; importing = true }
+        else { importTarget = peer; multiPending = false; chooser = true }
     }
 
     private func sendSelected() {
         if model.hasStaged { model.sendStaged(to: model.selectedPeers) }
-        else { multiPending = true; importing = true }
+        else { multiPending = true; importTarget = nil; chooser = true }
     }
 
     // MARK: dock
@@ -301,7 +351,7 @@ struct ContentView: View {
                     .disabled(model.selected.isEmpty)
                     .glassID("send", in: ns)
                 } else {
-                    dockIcon("plus", "Добавить файлы", id: "add") { importTarget = nil; importing = true }
+                    sourceMenu
                     PasteCircle(fill: .tintColor) { model.paste($0) }
                         .frame(width: 46, height: 46)
                         .glassCircle(interactive: true)
@@ -340,5 +390,39 @@ struct ContentView: View {
         .glassID(id, in: ns)
         .sensoryFeedback(.selection, trigger: model.multi)
         .accessibilityLabel(label)
+    }
+    
+    @ViewBuilder
+    private func sourceButtons(resetRouting: Bool) -> some View {
+        Button {
+            if resetRouting { importTarget = nil; multiPending = false }
+            openCamera()
+        } label: { Label("Сделать фото", systemImage: "camera") }
+        
+        Button {
+            if resetRouting { importTarget = nil; multiPending = false }
+            showPhotos = true
+        } label: { Label("Выбрать из галереи", systemImage: "photo.on.rectangle") }
+        
+        Button {
+            if resetRouting { importTarget = nil; multiPending = false }
+            importing = true
+        } label: { Label("Выбрать из файлов", systemImage: "folder") }
+    }
+    
+    private var sourceMenu: some View {
+        Menu {
+            sourceButtons(resetRouting: true)
+        } label: {
+            Group {
+                if loadingPicked { ProgressView() }
+                else { Image(systemName: "plus").font(.system(size: 18, weight: .medium)) }
+            }
+            .frame(width: 46, height: 46)
+            .glassCircle(interactive: true)
+        }
+        .foregroundStyle(.primary)
+        .glassID("add", in: ns)
+        .accessibilityLabel("Добавить")
     }
 }

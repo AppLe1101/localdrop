@@ -255,3 +255,22 @@ struct CodeDigits: View {
         }
     }
 }
+
+// MARK: Banner
+struct Banner: Identifiable {
+    enum Kind { case info, success, warning, error }
+    var id = UUID()
+    var kind: Kind = .info
+    var title: String
+    var text: String?
+    var copyText: String?
+    var key: String?
+    var count = 1
+}
+
+// MARK: peer
+func peerHue(_ s: String) -> Double {
+    var h = 7
+    for u in s.unicodeScalars { h = (h &* 31 &+ Int(u.value)) % 360 }
+    return Double(h) / 360.0
+}

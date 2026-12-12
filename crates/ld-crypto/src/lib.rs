@@ -103,6 +103,14 @@ impl TrustStore {
         Ok(Self {path, devices})
     }
 
+    pub fn reload(&mut self) -> Result<()> {
+        if self.path.exists() {
+            self.devices = serde_json::from_slice(&fs::read(&self.path)?)
+                .context("trusted devices file corrupted")?;
+        }
+        Ok(())
+    }
+
     fn save(&self) -> Result<()> {
         fs::write(&self.path, serde_json::to_vec_pretty(&self.devices)?)?;
         Ok(())

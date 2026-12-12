@@ -1,6 +1,6 @@
 [package]
-name = "app"
-version = "0.2.1"
+name = "LocalDrop"
+version = "0.3.0"
 description = "LocalDrop"
 authors = ["ablochko"]
 edition = "2024"
@@ -41,3 +41,15 @@ quinn = { workspace = true }
 dirs = { workspace = true }
 hostname = "0.4"
 clipboard-rs = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Storage_EnhancedStorage",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+] }

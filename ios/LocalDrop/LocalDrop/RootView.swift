@@ -33,6 +33,8 @@ struct RootView: View {
             if new == .active {
                 model.refreshDiscovery()
                 model.importInbox()
+                model.importOutbox()
+                model.reloadDevices()
             }
         }
         .onChange(of: model.inboxArrived) { _, _ in tab = 0 }

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D753328530CC9E3100F5F276 /* LocalDropCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = D7C5CF6D30B46F6E00197047 /* LocalDropCore.xcframework */; };
 		D7AD450030A20FEA00DDDF04 /* LocalDropShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D7AD44F630A20FEA00DDDF04 /* LocalDropShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		D7C5CF6E30B46F6E00197047 /* LocalDropCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = D7C5CF6D30B46F6E00197047 /* LocalDropCore.xcframework */; };
 /* End PBXBuildFile section */
@@ -61,9 +62,22 @@
 		D743374030B22023007B1266 /* Exceptions for "LocalDrop" folder in "LocalDropShare" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Discovery.swift,
+				HistoryStore.swift,
+				Inbox.swift,
+				ld_ffi.swift,
+				LocalNetProbe.swift,
 				PrivacyInfo.xcprivacy,
+				UI.swift,
 			);
 			target = D7AD44F530A20FEA00DDDF04 /* LocalDropShare */;
+		};
+		D753329730CCA8DC00F5F276 /* Exceptions for "LocalDropShare" folder in "LocalDrop" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Paths.swift,
+			);
+			target = D7AD44AC30A1138A00DDDF04 /* LocalDrop */;
 		};
 		D7AD44DA30A1193A00DDDF04 /* Exceptions for "LocalDrop" folder in "LocalDrop" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -104,6 +118,7 @@
 		D7AD44F730A20FEA00DDDF04 /* LocalDropShare */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				D753329730CCA8DC00F5F276 /* Exceptions for "LocalDropShare" folder in "LocalDrop" target */,
 				D7AD450430A20FEA00DDDF04 /* Exceptions for "LocalDropShare" folder in "LocalDropShare" target */,
 			);
 			path = LocalDropShare;
@@ -138,12 +153,20 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D753328530CC9E3100F5F276 /* LocalDropCore.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		D753328430CC9E3100F5F276 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		D7AD44A430A1138900DDDF04 = {
 			isa = PBXGroup;
 			children = (
@@ -153,6 +176,7 @@
 				D7AD44F730A20FEA00DDDF04 /* LocalDropShare */,
 				D7AD44AE30A1138A00DDDF04 /* Products */,
 				D7C5CF6D30B46F6E00197047 /* LocalDropCore.xcframework */,
+				D753328430CC9E3100F5F276 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
@@ -520,7 +544,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = LocalDrop/LocalDrop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = JST7UZ8L93;
 				ENABLE_PREVIEWS = YES;
@@ -540,7 +564,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = ablochko.LocalDropApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -563,7 +587,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = LocalDrop/LocalDrop.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 4;
+				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
 				DEVELOPMENT_TEAM = JST7UZ8L93;
 				ENABLE_PREVIEWS = YES;
@@ -583,7 +607,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = ablochko.LocalDropApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -701,7 +725,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = ablochko.LocalDropApp.LocalDropShare;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -733,7 +757,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = ablochko.LocalDropApp.LocalDropShare;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

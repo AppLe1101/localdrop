@@ -40,7 +40,7 @@ enum Inbox {
     static func cleanup() {
         guard let base = root else { return }
         let fm = FileManager.default
-        for sub in ["Staged", "Tmp", "Inbox"] {
+        for sub in ["Staged", "Tmp", "Inbox", "Share"] {
             let dir = base.appendingPathComponent(sub)
             for u in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey])) ?? [] {
                 let c = (try? u.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()

@@ -146,8 +146,7 @@ pub struct LocalDrop {
     rt: tokio::runtime::Runtime,
     core: Arc<Core>,
     client: quinn::Endpoint,
-    server: quinn::Endpoint,
-    port: u16,
+    server: Option<quinn::Endpoint>,
     name: Mutex<String>,
     fp_hex: String,
     fp_short: String,
@@ -157,7 +156,7 @@ pub struct LocalDrop {
 }
 
 impl LocalDrop {
-    fn build(data_dir: String, download_dir: String, device_name: String) -> anyhow::Result<Arc<Self>> {
+    fn build(data_dir: String, download_dir: String, device_name: String, with_server: bool) -> anyhow::Result<Arc<Self>> {
         let dd = PathBuf::from(data_dir);
         std::fs::create_dir_all(&dd)?;
         let download_dir = PathBuf::from(download_dir);
@@ -170,18 +169,20 @@ impl LocalDrop {
 
         let (server, client) = {
             let _guard = rt.enter();
-            let server = ld_transport::server_endpoint(SocketAddr::from(([0, 0, 0, 0], 53317)), &id)
-                .or_else(|_| ld_transport::server_endpoint(SocketAddr::from(([0, 0, 0, 0], 0)), &id))?;
+            let server = if with_server {
+                Some(ld_transport::server_endpoint(SocketAddr::from(([0, 0, 0, 0], 53317)), &id)
+                .or_else(|_| ld_transport::server_endpoint(SocketAddr::from(([0, 0, 0, 0], 0)), &id))?)
+            } else {
+                None
+            };
             (server, ld_transport::client_endpoint(&id)?)
         };
-        let port = server.local_addr()?.port();
 
         Ok(Arc::new(Self {
             rt,
             core,
             client,
             server,
-            port,
             name: Mutex::new(device_name),
             fp_hex: fp_hex(&id.fingerprint),
             fp_short: fp_short(&id.fingerprint),
@@ -238,7 +239,17 @@ pub fn protocol_version() -> u16 {
 impl LocalDrop {
     #[uniffi::constructor]
     pub fn new(data_dir: String, download_dir: String, device_name: String) -> Result<Arc<Self>, LdError> {
-        Ok(Self::build(data_dir, download_dir, device_name)?)
+        Ok(Self::build(data_dir, download_dir, device_name, true)?)
+    }
+
+    #[uniffi::constructor]
+    pub fn new_sender(data_dir: String, device_name: String) -> Result<Arc<Self>, LdError> {
+        let tmp = std::env::temp_dir().join("ld-share").display().to_string();
+        Ok(Self::build(data_dir, tmp, device_name, false)?)
+    }
+
+    pub fn reload_devices(&self) -> Result<(), LdError> {
+        Ok(self.core.reload_devices()?)
     }
 
     pub fn start(&self, listener: Arc<dyn EventListener>) {
@@ -255,16 +266,19 @@ impl LocalDrop {
             }
         });
 
-        let core = self.core.clone();
-        let server = self.server.clone();
-        let dir = self.download_dir.clone();
-        self.rt.spawn(async move {
-            let _ = core.run_receiver(server, dir).await;
-        });
+        if let Some(server) = self.server.clone() {
+            let core = self.core.clone();
+            let dir = self.download_dir.clone();
+            self.rt.spawn(async move {
+                let _ = core.run_receiver(server, dir).await;
+            });
+        }
     }
 
     pub fn shutdown(&self) {
-        self.server.close(0u32.into(), b"bye");
+        if let Some(s) = &self.server {
+            s.close(0u32.into(), b"bye");
+        }
     }
 
     pub fn cancel(&self, id: u64) -> bool {
@@ -272,16 +286,19 @@ impl LocalDrop {
     }
 
     pub fn port(&self) -> u16 {
-        self.server.local_addr().map(|a| a.port()).unwrap_or(0)
+        self.server.as_ref().and_then(|s| s.local_addr().ok()).map(|a| a.port()).unwrap_or(0)
     }
 
     pub fn refresh_network(&self) -> u16 {
         let _g = self.rt.enter();
         let _ = ld_transport::rebind(&self.client, 0);
-        let want = self.server.local_addr().map(|a| a.port()).unwrap_or(53317);
-        ld_transport::rebind(&self.server, want)
-            .or_else(|_| ld_transport::rebind(&self.server, 0))
-            .unwrap_or(want)
+        match &self.server {
+            Some(s) => {
+                let want = s.local_addr().map(|a| a.port()).unwrap_or(53317);
+                ld_transport::rebind(s, want).or_else(|_| ld_transport::rebind(s, 0)).unwrap_or(want)
+            }
+            None => 0,
+        }
     }
 
     pub fn fingerprint_hex(&self) -> String {

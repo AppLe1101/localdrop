@@ -3,6 +3,37 @@
 version = 4
 
 [[package]]
+name = "LocalDrop"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clipboard-rs",
+ "dirs 5.0.1",
+ "hostname",
+ "ld-core",
+ "ld-crypto",
+ "ld-discovery",
+ "ld-storage",
+ "ld-transport",
+ "ld-web",
+ "quinn",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-process",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tokio",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -114,36 +145,6 @@ name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
-
-[[package]]
-name = "app"
-version = "0.2.1"
-dependencies = [
- "anyhow",
- "clipboard-rs",
- "dirs 5.0.1",
- "hostname",
- "ld-core",
- "ld-crypto",
- "ld-discovery",
- "ld-storage",
- "ld-transport",
- "ld-web",
- "quinn",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-process",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tokio",
-]
 
 [[package]]
 name = "arrayvec"

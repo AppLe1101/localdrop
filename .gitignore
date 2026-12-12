@@ -13,3 +13,4 @@ downloads/
 *.db-shm
 .env
 app/src-tauri/windows/installer.nsi
+desktop.ini

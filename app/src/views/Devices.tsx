@@ -109,7 +109,7 @@ export default function DevicesView({ peers, notify }: Props) {
               <i className={"st" + (on ? " on" : "")} />
               <div className="grow">
                 <div className="label">{m.name || m.addr}</div>
-                <div className="value">{m.addr} · {on ? "в сети" : "не отвечает или найдено автоматически"}</div>
+                <div className="value">{m.addr} • {on ? "в сети" : "не отвечает или найдено автоматически"}</div>
               </div>
               <button className="icon-btn danger" title="Удалить" onClick={() => removeIp(m.addr)}>✕</button>
             </div>

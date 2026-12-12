@@ -40,17 +40,6 @@ struct TransferItem: Identifiable {
     var batch: UUID?
 }
 
-struct Banner: Identifiable {
-    enum Kind { case info, success, warning, error }
-    var id = UUID()
-    var kind: Kind = .info
-    var title: String
-    var text: String?
-    var copyText: String?
-    var key: String?
-    var count = 1
-}
-
 func errorText(_ e: Error) -> String {
     if case LdError.Failed(let msg) = e { return msg }
     return "\(e)"
@@ -93,7 +82,7 @@ final class LocalDropModel: ObservableObject, EventListener {
     }
     @Published var banner: Banner?
     @Published var conflictPeer: FfiPeer?
-    @Published var myName = UserDefaults.standard.string(forKey: "deviceName") ?? UIDevice.current.name
+    @Published var myName = Paths.defaults.string(forKey: "deviceName") ?? UserDefaults.standard.string(forKey: "deviceName") ?? UIDevice.current.name
     @Published var fpShort = ""
     @Published var history: [HistoryRecord] = []
     @Published var devices: [FfiDevice] = []
@@ -127,10 +116,17 @@ final class LocalDropModel: ObservableObject, EventListener {
                 .appendingPathComponent("localdrop")
             let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("LocalDrop")
 
-            let c = try LocalDrop(dataDir: support.path, downloadDir: docs.path, deviceName: myName)
+            Paths.migrateCore()
+            let c = try LocalDrop(dataDir: Paths.coreDir.path, downloadDir: docs.path, deviceName: myName)
             core = c
             fpShort = c.fingerprintShort()
             c.start(listener: self)
+            
+            Paths.markReady()
+            Paths.defaults.set(myName, forKey: "deviceName")
+            OutboxBell.observe { [weak self] in
+                Task { @MainActor in self?.importInbox(); self?.reloadDevices() }
+            }
             
             port = Int(c.port())
             fpFull = c.fingerprintHex()
@@ -365,6 +361,28 @@ final class LocalDropModel: ObservableObject, EventListener {
             ($0.trusted ? 0 : 1, $0.name.lowercased()) < ($1.trusted ? 0 : 1, $1.name.lowercased())
         }
     }
+    
+    func reloadDevices() {
+        try? core?.reloadDevices()
+        refreshDevices()
+    }
+    
+    func importOutbox() {
+        guard let root = Paths.groupURL else {return}
+        let dir = root.appendingPathComponent("Outbox")
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        var added: [HistoryRecord] = []
+        for f in files where f.pathExtension == "json" {
+            if let d = try? Data(contentsOf: f), let r = try? JSONDecoder().decode(HistoryRecord.self, from: d),
+               !history.contains(where: { $0.id == r.id }) {
+                added.append(r)
+            }
+            try? FileManager.default.removeItem(at: f)
+        }
+        guard !added.isEmpty else { return }
+        history = (added + history).sorted { $0.date > $1.date }
+        store.save(history)
+    }
 
     func setTrusted(_ d: FfiDevice, _ on: Bool) {
         _ = try? core?.setTrusted(fingerprint: d.fingerprint, trusted: on)
@@ -394,6 +412,7 @@ final class LocalDropModel: ObservableObject, EventListener {
         let n = name.trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty, n.count <= 40 else { return }
         myName = n
+        Paths.defaults.set(n, forKey: "deviceName")
         UserDefaults.standard.set(n, forKey: "deviceName")
         core?.setDeviceName(name: n)
         if mode != .off { discovery.publish(name: n, port: port, fp: fpFull) }
