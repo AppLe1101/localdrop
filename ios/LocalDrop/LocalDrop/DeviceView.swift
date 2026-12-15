@@ -42,8 +42,7 @@ struct DevicesView: View {
                                     .labelsHidden()
                             }
                             .swipeActions {
-                                Button("Забыть", role: .destructive) { forgetting = d }
-                                Button("Имя") { draft = d.name; renaming = d }.tint(.blue)
+                                swipeButtons(for: d)
                             }
                         }
                     }
@@ -65,5 +64,19 @@ struct DevicesView: View {
                             titleVisibility: .visible) {
             Button("Забыть", role: .destructive) { if let d = forgetting { model.forget(d) } }
         }
+    }
+    
+    @ViewBuilder
+    private func swipeButtons(for d: FfiDevice) -> some View {
+        Button("Забыть", role: .destructive) {
+            forgetting = d
+        }
+        .glassCapsule(tint: .blue)
+
+        Button("Имя") {
+            draft = d.name
+            renaming = d
+        }
+        .glassCapsule(tint: .red)
     }
 }

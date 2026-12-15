@@ -890,12 +890,17 @@ async fn cleanup(roots: &[(PathBuf, bool)]) {
 }
 
 async fn connect_any(endpoint: &quinn::Endpoint, addrs: &[SocketAddr]) -> Result<quinn::Connection> {
-    let mut last = anyhow!("нет адресов для подключения");
-    for a in addrs {
-        match tokio::time::timeout(Duration::from_secs(3), endpoint.connect(*a, "localdrop")?).await {
-            Ok(Ok(c)) => return Ok(c),
-            Ok(Err(e)) => last = anyhow!("{a}: {e}"),
-            Err(_) => last = anyhow!("{a}: таймаут подключения"),
+    let mut last = anyhow!("no addresses to connect to");
+    for round in 0..3 {
+        for a in addrs {
+            match tokio::time::timeout(Duration::from_secs(4), endpoint.connect(*a, "localdrop")?).await {
+                Ok(Ok(c)) => return Ok(c),
+                Ok(Err(e)) => last = anyhow!("{a}: {e}"),
+                Err(_) => last = anyhow!("{a}: connection timeout"),
+            }
+        }
+        if round < 2 {
+            tokio::time::sleep(Duration::from_millis(350 * (round as u64 + 1))).await;
         }
     }
     Err(last)

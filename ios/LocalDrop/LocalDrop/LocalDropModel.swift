@@ -152,6 +152,10 @@ final class LocalDropModel: ObservableObject, EventListener {
         }
     }
     
+    func didEnterBackground() {
+        discovery.unpublish()
+    }
+    
     // MARK: Diagnostic
     func diagnostics() -> String {
         var sys = utsname(); uname(&sys)
@@ -176,29 +180,50 @@ final class LocalDropModel: ObservableObject, EventListener {
     }
 
     // MARK: Devicse
+    private var lostTasks: [String: Task<Void, Never>] = [:]
+    
+    private func peerKey(_ p: FfiPeer) -> String { p.fp ?? p.id }
+    
     private func found(_ p: FfiPeer) {
+        let key = peerKey(p)
+        lostTasks[key]?.cancel()
+        lostTasks[key] = nil
         core?.peerFound(peer: p)
+        if let fp = p.fp {
+            peers.removeAll { $0.fp == fp && $0.id != p.id }
+        }
         peers.removeAll { $0.id == p.id }
         peers.append(p)
         peers.sort { $0.name.localizedCompare($1.name) == .orderedAscending }
     }
 
     private func lost(_ id: String) {
-        core?.peerLost(id: id)
-        peers.removeAll { $0.id == id }
-        selected.remove(id)
+        let key = peers.first(where: { $0.id == id })?.fp ?? id
+        lostTasks[key]?.cancel()
+        lostTasks[key] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(75))
+            guard let self else { return }
+            if self.peers.contains(where: { ($0.fp ?? $0.id) == key }) { return }
+            self.core?.peerLost(id: id)
+            self.peers.removeAll { $0.id == id || ($0.fp ?? $0.id) == key }
+            self.selected.remove(id)
+            self.lostTasks[key] = nil
+        }
     }
     
     func refreshDiscovery() {
         guard let c = core else { return }
         port = Int(c.refreshNetwork())
         probe.start()
-        for p in peers { core?.peerLost(id: p.id) }
-        peers = []
         discovery.restart(name: myName, port: port, fp: fpFull, publish: mode != .off)
     }
 
     // MARK: Sending
+    private func isRetryableSendError(_ e: Error) -> Bool {
+        let s = errorText(e).lowercased()
+        return s.contains("timeout") || s.contains("timed-out") || s.contains("connect") || s.contains("unavailable") || s.contains("not available")
+    }
+    
     func send(urls: [URL], to peer: FfiPeer, allowConflict: Bool = false, batch: UUID? = nil) {
         guard let core else { return }
         let opened = urls.filter { $0.startAccessingSecurityScopedResource() }
@@ -206,9 +231,28 @@ final class LocalDropModel: ObservableObject, EventListener {
             let id = try core.sendFiles(peerId: peer.id, paths: urls.map(\.path), allowConflict: allowConflict)
             scoped[id] = opened
             conflicts[id] = (peer, urls)
-            let title = urls.count == 1 ? urls[0].lastPathComponent : "Элементов: \(urls.count)"
+            let title = urls.count == 1 ? urls[0].lastPathComponent : "Files: \(urls.count)"
             transfers.insert(TransferItem(id: id, name: title, isSend: true, peerName: peer.name, batch: batch), at: 0)
         } catch {
+            if !allowConflict && isRetryableSendError(error) {
+                refreshDiscovery()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    guard let self, let core = self.core else { return }
+                    do {
+                        let id = try core.sendFiles(peerId: peer.id, paths: urls.map(\.path), allowConflict: false)
+                        self.scoped[id] = opened
+                        self.conflicts[id] = (peer, urls)
+                        let title = urls.count == 1 ? urls[0].lastPathComponent : "Files: \(urls.count)"
+                        self.transfers.insert(TransferItem(id: id, name: title, isSend: true, peerName: peer.name, batch: batch), at: 0)
+                        return
+                    } catch {
+                        opened.forEach { $0.stopAccessingSecurityScopedResource() }
+                        self.banner = Banner(title: "Не удалось отправить", text: errorText(error))
+                    }
+                }
+                return
+            }
             opened.forEach { $0.stopAccessingSecurityScopedResource() }
             banner = Banner(title: "Не удалось отправить", text: errorText(error))
         }
@@ -220,6 +264,20 @@ final class LocalDropModel: ObservableObject, EventListener {
             let id = try core.sendText(peerId: peer.id, text: text, allowConflict: false)
             transfers.insert(TransferItem(id: id, name: "Текст", isSend: true, peerName: peer.name, batch: batch), at: 0)
         } catch {
+            if isRetryableSendError(error) {
+                refreshDiscovery()
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    guard let self, let core = self.core else { return }
+                    do {
+                        let id = try core.sendText(peerId: peer.id, text: text, allowConflict: false)
+                        self.transfers.insert(TransferItem(id: id, name: "Текст", isSend: true, peerName: peer.name, batch: batch), at: 0)
+                        return
+                    } catch {
+                        self.banner = Banner(title: "Не удалось отправить", text: errorText(error))
+                    }
+                }
+            }
             banner = Banner(title: "Не удалось отправить", text: errorText(error))
         }
     }

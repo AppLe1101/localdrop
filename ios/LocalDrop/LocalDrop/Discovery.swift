@@ -17,6 +17,11 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     private var published: NetService?
     private var found: [String: NetService] = [:]
     private var myFp = ""
+    
+    private var lastSeen: [String: Date] = [:]
+    private var pendingLost: [String: DispatchWorkItem] = [:]
+    private var resolveRetry: [String: Int] = [:]
+    private let grace: TimeInterval = 75
 
     var onFound: ((FfiPeer) -> Void)?
     var onLost: ((String) -> Void)?
@@ -49,6 +54,7 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     func stop() {
         published?.stop()
         browser.stop()
+        cancelAllPendingLost()
     }
     
     func startBrowsing(fp: String) {
@@ -61,6 +67,9 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
         browser.stop()
         browser.delegate = nil
         found.removeAll()
+        cancelAllPendingLost()
+        lastSeen.removeAll()
+        resolveRetry.removeAll()
         published?.stop()
         published = nil
         myFp = fp
@@ -69,18 +78,45 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
         browser.delegate = self
         browser.searchForServices(ofType: type, inDomain: "local.")
     }
+    
+    private func cancelPendingLost(_ id: String) {
+        pendingLost[id]?.cancel()
+        pendingLost[id] = nil
+    }
+    
+    private func cancelAllPendingLost() {
+        for (_, w) in pendingLost {w.cancel() }
+        pendingLost.removeAll()
+    }
+    
+    private func scheduleLost(_ id: String) {
+        cancelPendingLost(id)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let seen = self.lastSeen[id], Date().timeIntervalSince(seen) < self.grace {
+                return
+            }
+            self.found[id] = nil
+            self.lastSeen[id] = nil
+            self.resolveRetry[id] = nil
+            self.onLost?(id)
+        }
+        pendingLost[id] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + grace, execute: work)
+    }
 
     // MARK: NetServiceBrowserDelegate
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         if service.name == "ld-" + String(myFp.prefix(16)) { return }
+        cancelPendingLost(service.name)
+        lastSeen[service.name] = Date()
         found[service.name] = service
         service.delegate = self
         service.resolve(withTimeout: 5)
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
-        found[service.name] = nil
-        onLost?(service.name)
+        scheduleLost(service.name)
     }
 
     // MARK: NetServiceDelegate
@@ -106,6 +142,10 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
             }
         }
         guard !addrs.isEmpty else { return }
+        
+        lastSeen[sender.name] = Date()
+        cancelPendingLost(sender.name)
+        resolveRetry[sender.name] = 0
 
         onFound?(FfiPeer(
             id: sender.name,
@@ -117,6 +157,12 @@ final class Discovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        found[sender.name] = nil
+        let n = (resolveRetry[sender.name] ?? 0) + 1
+        resolveRetry[sender.name] = n
+        if n <= 2 {
+            sender.resolve(withTimeout: 5)
+            return
+        }
+        scheduleLost(sender.name)
     }
 }

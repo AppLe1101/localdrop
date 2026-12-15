@@ -1780,6 +1780,8 @@ h1 {
 }
 
 .empty-page {
+  display: flex;
+  flex-direction: column;
   text-align: center;
   color: var(--muted);
   padding: 56px 16px;

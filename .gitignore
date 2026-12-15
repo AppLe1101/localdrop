@@ -14,3 +14,6 @@ downloads/
 .env
 app/src-tauri/windows/installer.nsi
 desktop.ini
+android/
+android/app/src/main/jniLibs/
+android/app/src/main/java/uniffi/

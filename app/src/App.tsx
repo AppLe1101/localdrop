@@ -688,7 +688,7 @@ export default function App() {
             ) : (
               <div className="peer-scroll" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
                 {peers.length === 0 ? (
-                  <p className="empty-page">Ищем устройства рядом…</p>
+                  <p className="empty-page">Ищем устройства рядом…<small>Запустите LocalDrop на другом устройстве в этой же сети</small><small>Не находит устройства? <button className="link" onClick={() => setView("devices")}>Добавить по IP</button></small></p>
                 ) : visiblePeers.length === 0 ? (
                   <p className="empty-page">Ничего не найдено</p>
                 ) : peerView === "grid" ? (

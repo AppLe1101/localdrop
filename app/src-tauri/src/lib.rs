@@ -7,10 +7,10 @@ use ld_core::{Core, Decision, DeviceInfo, Direction, Event, Payload, SendOutcome
 use ld_crypto::{fp_hex, fp_short, Identity, TrustStore};
 use ld_discovery::{Discovery, DiscoveryEvent, Peer};
 use ld_storage::{History, NewRecord, Record};
-use serde::Serialize;
+use serde::{Serialize, Deserialize};
 use settings::{Discoverable, ManualPeer, Settings};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -53,6 +53,9 @@ struct AppState {
     meta: Arc<Mutex<HashMap<u64, TransferMeta>>>,
     last_trusted: Mutex<Vec<String>>,
     server: quinn::Endpoint,
+    known: Arc<Mutex<HashMap<String, Peer>>>,
+    health: Arc<Mutex<HashMap<String, u32>>>,
+    dbg: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl AppState {
@@ -244,6 +247,7 @@ fn show_manual(app: &AppHandle, state: &AppState, p: Peer) {
         return;
     }
     let dto = PeerDto::from(&p);
+    state.known.lock().unwrap().insert(peer_key(&p), p.clone());
     state.peers.lock().unwrap().insert(p.id.clone(), p);
     let _ = app.emit("peer-found", dto);
 }
@@ -333,6 +337,136 @@ fn spawn_manual_refresh(app: AppHandle) {
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     });
+}
+
+static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+static LAST_REBROWSE: AtomicU64 = AtomicU64::new(0);
+
+fn peer_key(p: &Peer) -> String {
+    p.fp.clone().unwrap_or_else(|| p.id.clone())
+}
+
+fn dlog(log: &Mutex<VecDeque<String>>, msg: impl AsRef<str>) {
+    let t = T0.get_or_init(Instant::now).elapsed().as_secs_f32();
+    let line = format!("+{t:7.1} c  {}", msg.as_ref());
+    eprintln!("{line}");
+    let mut g = log.lock().unwrap();
+    if g.len() >= 300 {
+        g.pop_front();
+    }
+    g.push_back(line);
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedPeer {
+    id: String,
+    name: String,
+    addrs: Vec<String>,
+    fp: Option<String>,
+    ver: u16,
+}
+
+fn load_peer_cache(dd: &Path) -> HashMap<String, Peer> {
+    let list: Vec<CachedPeer> = std::fs::read(dd.join("peer_cache.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    list.into_iter()
+        .filter_map(|c| {
+            let addrs: Vec<SocketAddr> = c.addrs.iter().filter_map(|a| a.parse().ok()).collect();
+            if addrs.is_empty() {
+                return None;
+            }
+            let p = Peer { id: c.id, name: c.name, addrs, fp: c.fp, ver: c.ver, seen: Instant::now() };
+            Some((peer_key(&p), p))
+        })
+        .collect()
+}
+
+fn save_peer_cache(dd: &Path, known: &HashMap<String, Peer>) {
+    let list: Vec<CachedPeer> = known
+        .values()
+        .map(|p| CachedPeer {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            addrs: p.addrs.iter().map(|a| a.to_string()).collect(),
+            fp: p.fp.clone(),
+            ver: p.ver,
+        })
+        .collect();
+    if let  Ok(b) = serde_json::to_vec(&list) {
+        let _ = std::fs::write(dd.join("peer_cache.json"), b);
+    }
+}
+
+async fn probe_alive(s: &AppState, p: &Peer) -> bool {
+    for a in p.addrs.iter().take(3) {
+        if let Ok(r) = s.core.probe(&s.client, *a).await {
+            if p.fp.as_deref().map_or(true, |f| f == r.fp_hex) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+async fn settle(app: &AppHandle, p: Peer, strict: bool) {
+    let Some(s) = app.try_state::<AppState>() else { return };
+    let key = peer_key(&p);
+    if probe_alive(&s, &p).await {
+        s.health.lock().unwrap().remove(&key);
+        let dup = s.peers.lock().unwrap().values().any(|x| x.id != p.id && x.fp.is_some() && x.fp == p.fp);
+        let present = s.peers.lock().unwrap().contains_key(&p.id);
+        if !present && !dup {
+            dlog(&s.dbg, format!("return to radar: {} (check passed)", p.name));
+            let dto = PeerDto::from(&p);
+            s.peers.lock().unwrap().insert(p.id.clone(), p);
+            let _ = app.emit("peer-found", dto);
+        }
+        return;
+    }
+    let n = {
+        let mut h = s.health.lock().unwrap();
+        let e = h.entry(key.clone()).or_insert(0);
+        *e += 1;
+        *e
+    };
+    let remove_after = if strict { 5 } else { 6 };
+    if n >= remove_after {
+        if s.peers.lock().unwrap().remove(&p.id).is_some() {
+            s.health.lock().unwrap().remove(&key);
+            dlog(&s.dbg, format!("removed from radar: {} (unreachable, failed probes: {n})", p.name));
+            let _ = app.emit("peer-lost", p.id.clone());
+        }
+    } else {
+        dlog(&s.dbg, format!("probe failed for {} ({n}/{remove_after}); keeping visible", p.name));
+    }
+}
+
+fn spawn_peer_health(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let mut round = 0u32;
+        loop {
+            if let Some(s) = app.try_state::<AppState>() {
+                round += 1;
+                if round % 6 == 0 {
+                    let _ = s.discovery.rebrowse();
+                }
+                let list: Vec<Peer> = s.known.lock().unwrap().values().cloned().collect();
+                for p in list {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move { settle(&app, p, false).await });
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(8)).await;
+        }
+    });
+}
+
+#[tauri::command]
+fn discovery_log(state: State<'_, AppState>) -> Vec<String> {
+    state.dbg.lock().unwrap().iter().cloned().collect()
 }
 
 async fn run_send(
@@ -1225,6 +1359,10 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
         });
     }
 
+    let known: Arc<Mutex<HashMap<String, Peer>>> = Arc::new(Mutex::new(load_peer_cache(&dd)));
+    let health: Arc<Mutex<HashMap<String, u32>>> = Arc::default();
+    let dbg: Arc<Mutex<VecDeque<String>>> = Arc::default();
+
     // searching devices
     let discovery = Discovery::new()?;
     discovery.set_identity(&my_fp);
@@ -1233,8 +1371,12 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
     let peers: Arc<Mutex<HashMap<String, Peer>>> = Arc::default();
     {
         let peers = peers.clone();
+        let known = known.clone();
+        let health = health.clone();
+        let dbg = dbg.clone();
         let app = app.clone();
         let my_fp = my_fp.clone();
+        let dd = dd.clone();
         tauri::async_runtime::spawn(async move {
             while let Some(ev) = rx.recv().await {
                 match ev {
@@ -1243,7 +1385,7 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
                             SELF_SEEN.store(true, Ordering::Relaxed);
                             continue; // this device
                         }
-                        let dto = PeerDto::from(&p);
+                        dlog(&dbg, format!("mDNS: found {} {:?} v{}", p.name, p.addrs, p.ver));
                         if let Some(fp) = &p.fp {
                             let dups: Vec<String> = peers
                                 .lock()
@@ -1257,42 +1399,53 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
                                 let _ = app.emit("peer-lost", id);
                             }
                         }
+                        health.lock().unwrap().remove(&peer_key(&p));
+                        let changed = {
+                            let mut k = known.lock().unwrap();
+                            let key = peer_key(&p);
+                            let ch = k.get(&key).map_or(true, |o| o.addrs != p.addrs || o.name != p.name || o.id != p.id);
+                            k.insert(key, p.clone());
+                            if k.len() > 64 {
+                                if let Some(old) = k.iter().min_by_key(|(_, v)| v.seen).map(|(k, _)| k.clone()) {
+                                    k.remove(&old);
+                                }
+                            }
+                            ch
+                        };
+                        if changed {
+                            save_peer_cache(&dd, &known.lock().unwrap());
+                        }
+                        let dto = PeerDto::from(&p);
                         peers.lock().unwrap().insert(p.id.clone(), p);
                         let _ = app.emit("peer-found", dto);
                     }
                     DiscoveryEvent::Lost(id) => {
-                        let lost_at = Instant::now();
-                        let peers = peers.clone();
+                        dlog(&dbg, format!("mDNS: lost {id}"));
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(Duration::from_millis(1500)).await;
-                            let gone = {
-                                let mut g = peers.lock().unwrap();
-                                let stale = g.get(&id).map(|p| p.seen <= lost_at);
-                                if stale == Some(true) {
-                                    g.remove(&id);
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if gone {
-                                let _ = app.emit("peer-lost", id);
+                            tokio::time::sleep(Duration::from_millis(800)).await;
+                            let Some(s) = app.try_state::<AppState>() else { return };
+                            let now = now_secs();
+                            if now >= LAST_REBROWSE.load(Ordering::Relaxed) + 3 {
+                                LAST_REBROWSE.store(now, Ordering::Relaxed);
+                                let _ = s.discovery.rebrowse();
+                            }
+                            tokio::time::sleep(Duration::from_millis(2500)).await;
+                            let cur = s.peers.lock().unwrap().get(&id).cloned();
+                            if let Some(p) = cur {
+                                settle(&app, p, true).await;
                             }
                         });
                     }
                     DiscoveryEvent::Reset => {
-                        mark_announce();
-                        let ids: Vec<String> = {
-                            let mut g = peers.lock().unwrap();
-                            let gone: Vec<String> = g.keys().filter(|k| !k.starts_with("manual:")).cloned().collect();
-                            for k in &gone {
-                                g.remove(k);
+                        dlog(&dbg, "discovery restarted (keeping peers; revalidating)");
+                        let _ = app.emit("discovery-reset", ());
+                        if let Some(s) = app.try_state::<AppState>() {
+                            let list: Vec<Peer> = s.known.lock().unwrap().values().cloned().collect();
+                            for p in list {
+                                let app = app.clone();
+                                tauri::async_runtime::spawn(async move { settle(&app, p, false).await; });
                             }
-                            gone
-                        };
-                        for id in ids {
-                            let _ = app.emit("peer-lost", id);
                         }
                     }
                 }
@@ -1315,7 +1468,10 @@ async fn init(app: AppHandle) -> anyhow::Result<AppState> {
         settings: Mutex::new(settings),
         meta,
         last_trusted: Mutex::new(Vec::new()),
-        server: server_handle
+        server: server_handle,
+        known,
+        health,
+        dbg
     })
 }
 
@@ -1371,6 +1527,7 @@ pub fn run() {
             }
             spawn_watchdog(app.handle().clone());
             spawn_manual_refresh(app.handle().clone());
+            spawn_peer_health(app.handle().clone());
             spawn_health(app.handle().clone());
             let args: Vec<String> = std::env::args().collect();
             queue_paths(app.handle(), paths_from_args(&args));
@@ -1465,7 +1622,8 @@ pub fn run() {
             remove_manual_peer,
             my_addresses,
             file_preview,
-            open_path
+            open_path,
+            discovery_log
         ])
         .build(tauri::generate_context!())
         .expect("LocalDrop startup error")

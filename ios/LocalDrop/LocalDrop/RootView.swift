@@ -13,13 +13,14 @@ struct RootView: View {
     @StateObject private var model = LocalDropModel()
     @Environment(\.scenePhase) private var phase
     @State private var tab = 0
+    @State private var selection = 0
 
     var body: some View {
         TabView(selection: $tab) {
-            ContentView().tabItem { Label("Радар", systemImage: "dot.radiowaves.left.and.right") }.tag(0)
-            DevicesView().tabItem { Label("Устройства", systemImage: "laptopcomputer.and.iphone") }.tag(1)
-            HistoryView().tabItem { Label("История", systemImage: "clock") }.tag(2)
-            SettingsView().tabItem { Label("Настройки", systemImage: "gearshape") }.tag(3)
+            radarTab
+            devicesTab
+            historyTab
+            settingsTab
         }
         .tint(.brand)
         .minimizeTabBar()
@@ -35,6 +36,8 @@ struct RootView: View {
                 model.importInbox()
                 model.importOutbox()
                 model.reloadDevices()
+            } else if new == .background {
+                model.didEnterBackground()
             }
         }
         .onChange(of: model.inboxArrived) { _, _ in tab = 0 }
@@ -63,5 +66,55 @@ struct RootView: View {
             }
         }
         .animation(.spring(duration: 0.45, bounce: 0.35), value: model.banner?.id)
+    }
+    
+    @ViewBuilder
+    private var radarTab: some View {
+        ContentView()
+            .tabItem {
+                tabIcon("dot.radiowaves.left.and.right", isSelected: tab == 0)
+            }
+            .tag(0)
+    }
+
+    @ViewBuilder
+    private var devicesTab: some View {
+        DevicesView()
+            .tabItem {
+                tabIcon("laptopcomputer.and.iphone", isSelected: tab == 1)
+            }
+            .tag(1)
+    }
+
+    @ViewBuilder
+    private var historyTab: some View {
+        HistoryView()
+            .tabItem {
+                tabIcon("clock", isSelected: tab == 2)
+            }
+            .tag(2)
+    }
+
+    @ViewBuilder
+    private var settingsTab: some View {
+        SettingsView()
+            .tabItem {
+                tabIcon("gearshape", rotate: true, isSelected: tab == 3)
+            }
+            .tag(3)
+    }
+
+    @ViewBuilder
+    private func tabIcon(_ systemName: String, rotate: Bool = false, isSelected: Bool) -> some View {
+        let base = Image(systemName: systemName)
+        if #available(iOS 18.0, *) {
+            if rotate {
+                base.symbolEffect(.rotate.byLayer, options: .nonRepeating, value: isSelected)
+            } else {
+                base.symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: isSelected)
+            }
+        } else {
+            base
+        }
     }
 }

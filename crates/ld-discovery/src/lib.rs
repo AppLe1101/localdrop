@@ -132,6 +132,17 @@ impl Discovery {
         Ok(out)
     }
 
+    pub fn rebrowse(&self) -> Result<()> {
+        if !self.browsing.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        {
+            let d = self.daemon.lock().unwrap();
+            let _  = d.stop_browse(SERVICE_TYPE);
+        }
+        self.spawn_browse()
+    }
+
     fn spawn_browse(&self) -> Result<()> {
         let rx = self.daemon.lock().unwrap().browse(SERVICE_TYPE)?;
         let tx = self.tx.clone();
